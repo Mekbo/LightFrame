@@ -15,7 +15,12 @@ TPL_DIR.mkdir(parents=True, exist_ok=True)
 # 各规格的典型参考高度：用户输入的描边/阴影 px 会被换算成「相对比例」，
 # 渲染时再乘以实际图片高度，从而保证同规格不同尺寸下效果一致，
 # 且用户在参考高度下看到的 px 与填写值接近。
-_REF_HEIGHT = {"9:16": 1600, "16:9": 1080}
+_REF_HEIGHT = {
+    "9:16": 1600, "16:9": 1080,
+    "1:1": 1280, "3:4": 1600, "4:3": 1080,
+    "2:3": 1600, "3:2": 1080, "21:9": 1080,
+}
+VALID_SPECS = tuple(_REF_HEIGHT)
 
 
 def _ratio_from_px(width_px: float, spec: str) -> float:
@@ -43,7 +48,33 @@ def _default_style() -> dict:
         "shadow_ratio": 0.0,      # 阴影偏移/模糊 = 图片高度 * 此比例（width=0 时禁用）
         "max_width_ratio": 0.9,   # 文字最大宽度比例，超出自动换行
         "line_spacing": 1.2,
+        # 多区域文字布局：每个区域自带完整样式与预设文案（可为空，由场景注入）。
+        # 为空/缺失时走上面的单区域逻辑，老模板零改动继续可用。
+        "regions": [],
     }
+
+
+def normalize_region(data: dict, base: dict = None) -> dict:
+    """规范化单个文字区域：复用 normalize_style，额外带上 id / text。"""
+    base = base or {}
+    merged = dict(base)
+    merged.pop("regions", None)   # 防止外层 regions 递归带进单区域
+    if isinstance(data, dict):
+        merged.update({k: v for k, v in data.items() if v is not None})
+        merged.pop("regions", None)
+    s = normalize_style(merged)
+    s["id"] = str((data or {}).get("id") or uuid.uuid4().hex[:6])
+    s["text"] = str((data or {}).get("text") or "")
+    # 区域可见开关（默认 True）：只保存样式不显示时可关
+    s["enabled"] = bool((data or {}).get("enabled", True))
+    return s
+
+
+def normalize_regions(data, base: dict = None) -> list:
+    """把 regions 数组规范化；非数组或空时返回 []（走旧单区域路径）。"""
+    if not isinstance(data, list):
+        return []
+    return [normalize_region(r, base) for r in data if isinstance(r, dict)]
 
 
 def normalize_style(data: dict) -> dict:
@@ -56,7 +87,7 @@ def normalize_style(data: dict) -> dict:
              "max_width_ratio", "line_spacing"):
         if data.get(k) is not None:
             s[k] = data[k]
-    s["spec"] = s["spec"] if s["spec"] in ("9:16", "16:9") else "9:16"
+    s["spec"] = s["spec"] if s["spec"] in VALID_SPECS else "9:16"
     s["weight"] = int(s["weight"]) if str(s["weight"]).isdigit() else 400
     # 字体样式 B/I/U：显式读入并布尔规范化，兼容历史模板用 weight>=700 表示加粗
     s["bold"] = bool(data["bold"]) if data.get("bold") is not None else (s["weight"] >= 700)
@@ -90,6 +121,8 @@ def normalize_style(data: dict) -> dict:
             "blur": max(1, int(sh.get("blur", shw * 1.5))),
         }
         s["shadow_ratio"] = _ratio_from_px(shw, s["spec"])
+    # 多区域：递归规范化（关键：必须在此白名单产出，否则 save_template 会丢弃该字段）
+    s["regions"] = normalize_regions(data.get("regions"), s)
     return s
 
 

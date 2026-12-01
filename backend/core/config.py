@@ -131,6 +131,7 @@ DEFAULTS = {
             "video_tts": True,         # 脚本配音（TTS）
             "video_title": True,       # 视频标题生成
             "video_cover": True,       # 视频封面生成
+            "image_gen": True,         # AI 生图（图片处理模块）
         },
         # 模型注册表：[{id,name,provider,kind:[text|image|tts],base_url,model,owner,shared,enabled,
         #              is_default,default_voice_id,voices_cache,extra}]

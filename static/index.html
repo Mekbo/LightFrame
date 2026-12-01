@@ -1054,6 +1054,49 @@
   .wm-sel-done{position:absolute;border:2px dashed #c47f00;background:rgba(196,127,0,.10);pointer-events:none}
   .wm-region-tag{display:inline-block;padding:3px 8px;border:1px solid #f0d9b5;border-radius:10px;background:#fff8ec;color:#8a5a00;font-size:calc(10px * var(--fs));margin:4px 4px 0 0;line-height:1.5}
   .wm-region-tag a{color:#c0392b;text-decoration:none;font-weight:800;margin-left:3px}
+  /* ---------- 多区域文字布局编辑器 ---------- */
+  .lg-mode{display:flex;gap:6px;margin:8px 0 10px}
+  .lg-mode button{flex:1;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--muted);font-size:calc(12px * var(--fs));cursor:pointer}
+  .lg-mode button.on{border-color:#c47f00;background:#fff8ec;color:#8a5a00;font-weight:700}
+  .lg-regions{border:1px solid var(--line);border-radius:8px;padding:8px;margin-bottom:10px;background:#fcfcfd}
+  .lg-reg-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+  .lg-reg-head b{font-size:calc(12px * var(--fs))}
+  .lg-reg-item{display:flex;align-items:center;gap:6px;padding:5px 6px;border:1px solid transparent;border-radius:6px;cursor:pointer;margin-bottom:3px}
+  .lg-reg-item:hover{background:#f3f5f8}
+  .lg-reg-item.on{border-color:#c47f00;background:#fff8ec}
+  .lg-reg-item .lg-no{width:20px;height:20px;border-radius:50%;background:#c47f00;color:#fff;font-size:11px;display:flex;align-items:center;justify-content:center;flex:none;font-weight:700}
+  .lg-reg-item .lg-txt{flex:1;font-size:calc(11px * var(--fs));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+  .lg-reg-item .lg-inline-text{flex:1;min-width:0;padding:3px 5px;border:1px solid #dfe3ea;border-radius:4px;background:#fff;color:#333;font-size:calc(11px * var(--fs));outline:none}
+  .lg-reg-item .lg-inline-text:focus{border-color:#c47f00}
+  .lg-reg-item .lg-pos{font-size:calc(10px * var(--fs));color:var(--muted);flex:none}
+  .lg-reg-item .lg-del{border:none;background:none;color:#c0392b;cursor:pointer;font-weight:800;padding:2px 4px}
+  .lg-reg-item input[type=checkbox]{accent-color:#c47f00}
+  .lg-pick-tip{font-size:calc(11px * var(--fs));color:#8a5a00;background:#fff8ec;border:1px dashed #f0d9b5;border-radius:6px;padding:6px 8px;margin-bottom:6px}
+  /* ---------- AI 生图布局框选：专属加宽布局（侧栏表单比去水印复杂，190px 会挤爆） ---------- */
+  .ag-pick-body{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;margin-top:12px}
+  .ag-pick-side{max-height:62vh;overflow:auto;border-right:1px dashed var(--line);padding-right:10px}
+  .ag-form{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px}
+  .ag-form .full{grid-column:1/-1}
+  .ag-form label{display:block}
+  .ag-form input,.ag-form select{width:100%;box-sizing:border-box}
+  .ag-form .chk{display:flex;align-items:center;gap:5px;padding:6px 0}
+  @media(max-width:760px){ .ag-pick-body{grid-template-columns:1fr} .ag-pick-side{border-right:none;border-bottom:1px dashed var(--line);padding-right:0;padding-bottom:8px} }
+  /* 版式基准图选择条：多张参考图时选一张作为框选画布 */
+  .ag-tgt-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 9px;border:1px dashed var(--line);border-radius:8px;background:#fcfcfd;margin-bottom:8px}
+  .ag-tgt-bar .lb{font-size:calc(11px * var(--fs));color:var(--muted);flex:none}
+  .ag-tgt-list{display:flex;gap:6px;flex-wrap:wrap}
+  .ag-tgt-item{display:flex;align-items:center;gap:5px;padding:3px 8px 3px 3px;border:1px solid var(--line);border-radius:7px;background:#fff;cursor:pointer;font-size:calc(11px * var(--fs))}
+  .ag-tgt-item img{width:28px;height:28px;object-fit:cover;border-radius:4px;background:#eee;flex:none}
+  .ag-tgt-item:hover{border-color:#c47f00}
+  .ag-tgt-item.on{border-color:#c47f00;background:#fff8ec;color:#8a5a00;font-weight:700;box-shadow:0 0 0 2px rgba(196,127,0,.12)}
+  .ag-tgt-item.dis{opacity:.45;cursor:not-allowed}
+  .ag-tgt-cur{font-size:calc(11px * var(--fs));color:#8a5a00;background:#fff8ec;border:1px dashed #f0d9b5;border-radius:6px;padding:5px 8px;margin-bottom:8px}
+  .lg-pv-wrap{position:relative;display:inline-block;max-width:100%;line-height:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:crosshair;background:#f6f7f9}
+  .lg-pv-wrap img{display:block;max-width:100%;max-height:44vh;user-select:none;-webkit-user-drag:none}
+  .lg-pv-box{position:absolute;border:2px dashed #e11d48;background:rgba(225,29,72,.12);pointer-events:none}
+  .lg-pv-box.on{border-color:#c47f00;background:rgba(196,127,0,.14)}
+  .lg-pv-draft{position:absolute;border:2px solid #e11d48;background:rgba(225,29,72,.16);pointer-events:none}
+  .lg-pv-num{position:absolute;transform:translate(2px,-100%);color:#c0392b;font-size:11px;font-weight:800;line-height:1.2}
 </style>
 </head>
 <body>
@@ -1102,6 +1145,7 @@
           <button data-tool="watermark"><span class="ic">🧽</span>去水印<span class="dot"></span></button>
           <button data-tool="text"><span class="ic">🅣</span>图片加文字<span class="dot"></span></button>
           <button data-tool="live"><span class="ic">📸</span>Live图提取<span class="dot"></span></button>
+          <button data-tool="aigen"><span class="ic">🎨</span>AI生图<span class="dot"></span></button>
         </div>
       </div>
       <!-- 文案生产 -->
@@ -1286,11 +1330,32 @@
           <div class="tpl-form">
             <label>模板名称</label>
             <input type="text" id="tpl_name" placeholder="如：底部居中标题">
+            <div class="lg-mode">
+              <button type="button" id="lgModeSingle" class="on" onclick="setLgMode('single')">单区域（原方式）</button>
+              <button type="button" id="lgModeMulti" onclick="setLgMode('multi')">多区域布局（可视化框选）</button>
+            </div>
+            <div class="lg-regions" id="lgRegionBox" style="display:none">
+              <div class="lg-reg-head"><b>文字区域 <span id="lgRegionCount">0</span> 处</b>
+                <span><button type="button" class="lnk" onclick="addLgRegion()">＋ 添加区域</button></span>
+              </div>
+    <div class="lg-pick-tip">在右侧预览图上拖拽画框可新增区域；框的中心=文字位置，框宽=文字最大宽度。列表中可直接逐处输入文案、勾选启停；点击条目后在下方设置该处完整样式。</div>
+    <div id="lgRegionList"></div>
+    <label id="lgCurTextLabel" style="margin-top:6px" >当前区域文案（可留空，由使用场景注入）</label>
+    <input type="text" id="lgCurText" placeholder="如：木纹砖 · 让家更有温度" oninput="lgSaveActive();lgSyncListText();updatePreview()">
+    <div class="row" style="margin-top:6px">
+      <div><label>当前区域文字最大宽度 %</label><input type="number" id="lgMaxW" min="15" max="95" value="86" oninput="lgSaveExtra()"></div>
+      <div><label>当前区域行距</label><input type="number" id="lgLineSpacing" min="0.8" max="2.5" step="0.1" value="1.2" oninput="lgSaveExtra()"></div>
+    </div>
+  </div>
             <div class="row">
               <div><label>规格</label>
                 <select id="tpl_spec" onchange="updatePvSpec('tpl')">
                   <option value="9:16">9:16（竖屏）</option>
                   <option value="16:9">16:9（横屏）</option>
+                  <option value="1:1">1:1（方形）</option>
+                  <option value="3:4">3:4</option><option value="4:3">4:3</option>
+                  <option value="2:3">2:3</option><option value="3:2">3:2</option>
+                  <option value="21:9">21:9</option>
                 </select>
               </div>
               <div><label>字体 <button type="button" class="lnk admin-only" onclick="refreshFonts()" title="把字体放进 backend/fonts/ 后点此刷新">刷新字体</button></label><select id="tpl_font"></select></div>
@@ -1333,7 +1398,13 @@
 
           <div class="tpl-preview-col">
             <div class="pv-head">效果预览 <span class="pv-spec" id="tpl_pv_spec">9:16 · 1080×1920</span></div>
-            <div class="pv-stage" id="tpl_pv_stage"><img id="tpl_preview" alt="模板预览"></div>
+            <div class="pv-stage" id="tpl_pv_stage">
+              <div class="lg-pv-wrap" id="lgPvWrap" style="display:none">
+                <img id="lgPvImg" alt="布局预览">
+                <div class="lg-pv-draft" id="lgPvDraft" style="display:none"></div>
+              </div>
+              <img id="tpl_preview" alt="模板预览">
+            </div>
             <div class="pv-empty" id="tpl_pv_empty">上传一张预览底图即可看到真实效果；不传底图时按纯色画面预览。</div>
             <div class="pv-tools">
               <button class="pv-b on" type="button" onclick="setPreviewBg('tpl','light',this)">浅底</button>
@@ -1357,6 +1428,11 @@
           <b>批量为图片添加文案时，可输入多行文案，一行一条</b>：第 1 行加到第 1 张图、第 2 行加到第 2 张图……行数不足时自动循环；相同文案会自动去重（每个文案只出现一次）。文案会本地保存，刷新不丢失，点「清空文案」才清空。
         </span>
         <button class="btn-ghost btn-sm" id="tx_clearBtn" type="button" style="flex:none;white-space:nowrap">清空文案</button>
+      </div>
+      <div class="hint" id="txLayoutHint" style="margin-top:6px">
+        选到<b>多区域布局模板</b>时，一行文案可用 <b>|</b>（或全角 ｜）分成多段，按模板区域顺序注入：
+        第 1 段→区域 1、第 2 段→区域 2……<b>没给段的区域沿用模板预设文案</b>；段留空（如「主标题||角标」）也沿用预设。
+        例：<b>让家更有温度|XX瓷砖</b>。单区域旧模板不受影响，整行仍是一条文案。
       </div>
       <div class="row nowrap" style="gap:8px;margin-top:8px">
         <select id="tx_model" style="flex:none;max-width:190px"><option value="">— 默认模型 —</option></select>
@@ -1500,6 +1576,10 @@
           <div class="row nowrap" style="gap:8px">
             <select id="mat_cover_tpl" style="flex:1"><option value="">— 请选择封面模板 —</option></select>
             <button class="btn-gold btn-sm need-login" id="mat_cover_btn" style="flex:none" type="button" onclick="matGenCovers()">🖼 批量生成封面</button>
+          </div>
+          <div class="hint" id="matCoverLayoutHint" style="margin-top:4px">
+            选到<b>多区域布局模板</b>时，每条脚本的「封面文案」可用 <b>|</b> 分成多段按区域顺序注入；
+            未给段的区域沿用模板里的预设文案。单区域旧模板按原方式整条叠加。
           </div>
           <div class="fx-tools">
             <a class="lnk gray" href="javascript:void(0)" onclick="matClearCoverOut()">清空已生成封面</a>
@@ -1886,6 +1966,116 @@
 
       <div class="vstat" id="lStat" style="margin-top:12px"></div>
       <button class="btn-red need-login" style="width:100%;margin-top:10px" onclick="startLiveTask()">▶ 开始 Live 图提取</button>
+    </div>
+
+    <!-- AI 生图 -->
+    <div class="panel" id="panel-aigen">
+      <div class="tool-head"><b>AI 生图</b><span class="hint" style="margin:0">提示词 / 参考图生成图片 · 支持 GPT / 豆包 / 百炼 / 混元 / 可灵 / 即梦 / MiniMax</span></div>
+      <div class="hint" id="agCapHint" style="margin:0 0 10px">请先在「AI 大模型」添加并配置一个具「图片」能力的模型，再选择模型开始生图。</div>
+
+      <div class="vsec">① 选择模型</div>
+      <div class="row">
+        <div style="flex:2"><label>AI 生图模型</label><select id="ag_model" onchange="onAgModelChange()"><option value="">加载中…</option></select></div>
+        <div style="flex:1"><label>生成数量</label><input type="number" id="ag_count" value="1" min="1" max="9" step="1"></div>
+      </div>
+      <div class="hint" id="agModelCap" style="margin:2px 0 8px">选择模型后会显示该模型支持的能力，不支持的选项会自动灰掉并说明原因。</div>
+
+      <div class="vsec">② 提示词与参考图</div>
+      <label>画面描述（提示词）</label>
+      <textarea id="ag_prompt" rows="4" class="tx-area" placeholder="描述你想生成的画面，如：现代简约客厅，浅灰色瓷砖地面，自然光，广角实拍">木纹砖铺贴的客厅实景，浅橡木色，自然采光，现代简约风格，高清实拍</textarea>
+      <div class="hint" id="agCaptionHint" style="margin:4px 0 0">
+        提示词<b>只描述画面，不要写「添加文案XX」</b>；要加字请到第④步「添加文案」独立文本框填写，系统用内置字体精准叠字，不让 AI 自己画字（避免中文乱码）。<br>
+        这样提示词里可以自由写「按参考图中文案位置 1:1 复刻」等布局描述，不会被误当成文案，框选布局后的排版也不会乱；提示词将原样发给模型。<br>
+        <b>一张图多个位置加文案，按顺序对位：</b>在第④步文本框里用 <b>|</b>（或 ｜、Tab）分段，第 1 段 → 布局第 1 处、第 2 段 → 第 2 处……按布局区域顺序对齐。
+        例：<code>主标题|副标题|底部说明</code>。空段（如 <code>主标题||底部说明</code>）表示该处沿用模板预设文案；段数不足其余沿用预设，多余段忽略并提示；只写一段则只补第一个空白位置，不覆盖模板写死的文案。
+        未调用布局时，多段会合并成多行叠在默认位置，不会把 | 画到图上。
+      </div>
+      <div class="hint" id="agRefMentionHint" style="margin:4px 0 0">
+        多张参考图时，可用 <b>@图1</b>、<b>@图2</b> 指明每张图的用途（编号＝下方缩略图左上角角标），
+        例如「请用 <b>@图1</b> 中的背景替换 <b>@图2</b> 的背景，生成…」。可灵官方按 @图N 精准对应素材，
+        其它模型按图片顺序理解。也支持 @图片1 / @第1张图 / @图一 等写法。
+      </div>
+      <div class="ptpl-bar need-login" data-ptpl-target="ag_prompt" data-ptpl-scopes="image_gen">
+        <select class="ptpl-sel"><option value="">AI 提示词模板…</option></select>
+        <button type="button" onclick="ptplBarAct(this,'use')">导入</button>
+        <button type="button" onclick="ptplBarAct(this,'edit')">✎ 修改</button>
+        <button type="button" onclick="ptplBarAct(this,'save')">＋ 存为模板</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <div style="flex:1"><label>原创度（越低越贴近参考图，越高越自由创作）</label>
+          <input type="range" id="ag_originality" min="0" max="100" value="70" step="5" oninput="document.getElementById('ag_originalityVal').textContent=this.value">
+          <span class="hint" id="ag_originalityVal">70</span>
+        </div>
+      </div>
+      <div class="hint" id="agOrigHint">部分模型不支持原创度调节，选择后会自动提示；参考图越多，越建议调低原创度以保留主体特征。</div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn-ghost local-upload" style="flex:1" data-space-cat="aigen" data-space-kinds="image" data-space-mode="file" onclick="document.getElementById('agFileInput').click()">＋ 添加参考图（可多张）</button>
+        <button class="btn-ghost" style="flex:none" onclick="clearAgRefs()">清空参考图</button>
+      </div>
+      <span class="hint lan-only-hint" style="display:none;margin:0 0 6px;color:#c47f00">在线用户：参考图请先上传到「我的空间」，再用上方按钮从空间添加。</span>
+      <input type="file" id="agFileInput" multiple accept="image/*" style="display:none" onchange="addAgRefs(this.files)">
+      <div class="cover-grid" id="agRefGrid"></div>
+      <div class="sp-sel" id="agSpace" style="display:none"></div>
+      <div class="hint" id="agRefHint" style="margin-top:4px">不传参考图即纯提示词生图；角标「图1、图2…」即提示词中的 @图N，本地图在前、从空间添加的图在后；部分模型仅支持单张参考图，会自动取第一张并提示。<br>参考图会在提交前<b>逐张自动归一化</b>为合规 PNG（去掉透明通道、<b>短边≥500px（所有模型统一，比官方 300px 底线更严）</b>、比例校正到 2:5~5:2、长边≤2048），微信另存的 WebP、小缩略图、超长截图也能用；做过修正的图会在任务日志里说明，若仍被服务商拒绝，错误信息会列出每张图的原始格式与尺寸。</div>
+
+      <div class="vsec" style="margin-top:14px">③ 画面参数</div>
+      <div class="row">
+        <div><label>分辨率</label><select id="ag_res">
+          <option value="1K">1K（默认）</option><option value="2K">2K</option><option value="4K">4K</option><option value="8K">8K</option>
+        </select></div>
+        <div><label>画面比例</label><select id="ag_aspect">
+          <option value="auto">智能（默认）</option><option value="1:1">1:1</option><option value="3:4">3:4</option>
+          <option value="16:9">16:9</option><option value="4:3">4:3</option><option value="9:16">9:16</option>
+          <option value="2:3">2:3</option><option value="3:2">3:2</option><option value="21:9">21:9</option>
+        </select></div>
+        <div><label>背景</label><select id="ag_bg">
+          <option value="auto">自动（默认）</option><option value="transparent">透明</option>
+        </select></div>
+      </div>
+      <div class="row">
+        <div><label>风格</label><select id="ag_style">
+          <option value="auto">智能（默认）</option><option value="photo">写实摄影</option><option value="cinematic">电影质感</option>
+          <option value="ink">国风水墨</option><option value="cartoon">3D 卡通</option><option value="flat">极简扁平</option>
+        </select></div>
+        <div><label>字体（第④步填写文案时生效）</label><select id="ag_font"><option value="">不指定（系统默认字体）</option></select></div>
+      </div>
+      <div class="hint" id="agParamHint">不同模型支持的最大分辨率、比例、透明背景不同，选择模型后不支持的选项会灰掉并说明。字体默认不指定，需要时在第④步「添加文案」文本框填文案、并在此选定字体。</div>
+
+      <div class="vsec" style="margin-top:14px">④ 文字布局（可选 · 调用图片模板 / 参考图 1:1 复刻）</div>
+      <div style="margin-bottom:8px">
+        <label>添加文案（独立文本框，不写进提示词）</label>
+        <textarea id="ag_caption" rows="2" class="tx-area" placeholder="单个位置直接写文案；多个位置用 | 分段，如：主标题|副标题|底部说明"></textarea>
+        <div class="hint" style="margin-top:4px">
+          文案<b>只从这里取</b>，与画面描述彻底分开，框选布局后不会再出现排版乱。第④步选了布局模板 / 框选位置后，
+          用 <b>|</b>（或 ｜、Tab）分段按顺序对应布局区域：第 1 段 → 第 1 处、第 2 段 → 第 2 处……
+          空段沿用模板预设、段数不足其余沿用预设、多余段忽略并提示；只写一段则只补第一个空白位置，不覆盖模板写死的文案。
+          不填则不叠字；未调用布局时多段自动换行叠在默认位置，不会把 | 画到图上。
+        </div>
+      </div>
+      <div class="row">
+        <div style="flex:2"><label>调用图片布局模板（模板中心已做好的多区域模板）</label>
+          <select id="ag_layout_id" onchange="onAgLayoutChange()"><option value="">不使用（文案叠在默认位置）</option></select>
+        </div>
+        <div style="flex:1;display:flex;align-items:flex-end">
+          <button class="btn-ghost" type="button" style="width:100%" onclick="openAgLayoutPicker()">⊞ 按参考图框选布局</button>
+        </div>
+      </div>
+      <div class="hint" style="margin-top:4px">
+        可直接调用模板中心做好的<b>多区域图片模板</b>：每处位置、预设文案、字体与样式都按模板来；
+        或点右侧按钮，在参考图上临时框选多处位置、逐处填文案设样式，出图后按相同相对位置叠字（1:1 复刻）。
+        布局优先于默认位置叠字；模板里留空的文案区域，会用上方「添加文案」文本框里的内容按顺序补上。<br>
+        <b>多位置文案按顺序对位</b>：文本框填 <code>A|B|C</code> 时，按本布局的区域顺序依次注入第 1、2、3 处（空段沿用预设、多余段忽略）；只写一段则仅补第一个空白位置。
+      </div>
+      <div id="agLayoutState" style="margin-top:4px"></div>
+      <div class="row nowrap" style="margin-top:6px;gap:8px">
+        <button class="btn-ghost btn-sm" type="button" onclick="clearAgLayout()">清除当前布局</button>
+        <span class="hint" style="flex:1">若同时选了模板和参考图框选，以参考图框选为准。</span>
+      </div>
+
+      <div class="vstat" id="agStat" style="margin-top:12px"></div>
+      <button class="btn-red need-login" style="width:100%;margin-top:10px" id="agSubmitBtn" onclick="startAiImageTask()">▶ 开始生图</button>
+      <div class="hint" style="margin-top:6px">生图提交后转为后台任务，任务卡片显示排队 / 生成中 / 完成；成品保存到「我的空间」图片输出目录，可直接预览下载。</div>
+      <div class="cover-grid" id="agResultGrid" style="margin-top:10px"></div>
     </div>
 
     <!-- 我的空间：素材储存与产物存放（阶段 6 前重要功能） -->
@@ -2308,6 +2498,7 @@
           <label class="switch-row"><input type="checkbox" id="ai_f_img" checked> AI 图片文案</label>
           <label class="switch-row"><input type="checkbox" id="ai_f_script" checked> AI 选题 / 脚本（文案生产）</label>
           <label class="switch-row"><input type="checkbox" id="ai_f_tts" checked> AI 配音（文案生产）</label>
+          <label class="switch-row"><input type="checkbox" id="ai_f_aigen" checked> AI 生图（图片处理）</label>
         </div>
         <label class="row nowrap" style="gap:8px;margin-top:10px;align-items:center;font-size:calc(13px * var(--fs))">
           单次 AI 调用超时（秒，15–600）
@@ -3017,6 +3208,7 @@ const taskCards = {};
 const handledDone = new Set();   // 已触发过完成通知的任务（避免重复弹窗/重复下载）
 const historicalIds = new Set(); // 页面加载时已存在的任务（不重复弹通知）
 const reburnWatch = new Set();   // 已提交、正在等后台重烧完成的任务（完成后单独提示一次）
+const aigenWatch = new Set();    // 已提交、正在等后台生图完成的任务（完成后填入结果网格）
 let cfgCache = {};
 let allTasks = [];               // 最近一次拉取的全部任务（用于分页）
 let etaCache = {};               // 每个运行任务的「估算总时长」缓存（按 percent 变化刷新）
@@ -3375,6 +3567,7 @@ function activateTool(tool, fromMenu, skipPersist){
   if(panel) panel.classList.add('active');
   applyToolVisibility(tool);
   if(tool==='ai') loadAiStatus();
+  if(tool==='aigen'){ fillAgFonts(); if(!document.getElementById('ag_model').options.length || document.getElementById('ag_model').options.length<2) populateAiModelSelectors(); else onAgModelChange(); }
   if(tool==='users') openUsersPanel();
   if(tool==='update'){ loadUpdateStatus(false); loadUpdateInstallStatus(); }
   if(fromMenu) focusWorkspace('panel');
@@ -3765,7 +3958,7 @@ const coverUrls = [];    // 封面缩略图 objectURL 池
 
 /* ---------- 工作区「从空间添加」：空间来源素材（与浏览器 File 并列提交） ---------- */
 // 每项结构：{rel, name}；rel 为「我的空间」下的相对路径（可为目录，后端递归展开）
-const spaceSel = { video: [], cover: [], voice: [], bgm: [], image: [], live: [] };
+const spaceSel = { video: [], cover: [], voice: [], bgm: [], image: [], live: [], aigen: [] };
 
 function pickFromSpace(cat, kinds, mode){
   openSpacePicker(kinds, async (rels)=>{
@@ -3802,15 +3995,20 @@ function pickFromSpace(cat, kinds, mode){
     else if(cat==='bgm'){ renderBgmGrid(); updateVStat(); }
     else if(cat==='image'){ renderFileList(); }
     else if(cat==='live'){ renderLiveGrid(); updateLiveStat(); }
+    else if(cat==='aigen'){ renderAgRefGrid(); updateAgStat(); }
   }, mode);
 }
 const SP_SEL_BOX = { video:'vSrcSpace', cover:'vCoverSpace', voice:'vVoiceSpace',
-  bgm:'vBgmSpace', image:'imgSpace', live:'lSpace' };
+  bgm:'vBgmSpace', image:'imgSpace', live:'lSpace', aigen:'agSpace' };
 function renderSpaceSel(cat){
   const el = document.getElementById(SP_SEL_BOX[cat]); if(!el) return;
   const arr = spaceSel[cat] || [];
   if(!arr.length){ el.style.display='none'; el.innerHTML=''; return; }
   el.style.display='';
+  // AI 生图的参考图编号要接在本地图之后（后端 refs 顺序：files 先、server_paths 后），
+  // 这样角标「图N」与提示词里的 @图N 始终对得上。
+  const isAg = (cat === 'aigen');
+  const agOffset = isAg ? ((typeof agRefs !== 'undefined' && agRefs) ? agRefs.length : 0) : 0;
   const hasMat = arr.some(x=>String(x.rel||'').startsWith('mat:'));
   el.innerHTML = `<div class="sp-sel-hint">${hasMat?'以下来自「文案包」/「我的空间」：':'以下来自「我的空间」：'}</div>` + arr.map((x,i)=>{
     let thumb;
@@ -3831,7 +4029,10 @@ function renderSpaceSel(cat){
           ? `<video src="${src}#t=0.1" muted playsinline preload="metadata"></video>`
           : (isAud ? '🎵' : '📄'));
     }
-    return `<div class="cover-item sp-sel-item"><div class="thumb">${thumb}<span class="badge gold">${isMat?'文案包':'空间'}</span></div>`
+    const badge = isAg
+      ? `<span class="badge" style="background:#c0392b;color:#fff;font-weight:700" title="提示词里用 @图${agOffset+i+1} 引用这张">图${agOffset+i+1}</span>`
+      : `<span class="badge gold">${isMat?'文案包':'空间'}</span>`;
+    return `<div class="cover-item sp-sel-item"><div class="thumb">${thumb}${badge}</div>`
       + `<button class="rm" onclick="removeSpaceSel('${cat}',${i})" title="移除">×</button>`
       + `<div class="fname" title="${spEsc(x.rel)}">${spEsc(x.name)}</div>`
       + (x.dir?'<div class="fmeta">目录（将导入其中全部素材）</div>':'') + `</div>`;
@@ -4897,7 +5098,7 @@ function fillMatCoverTpl(){
   const cur = sel.value;
   const list = window.__textTplList || [];
   sel.innerHTML = '<option value="">— 请选择封面模板 —</option>'+
-    list.map(t=>`<option value="${tplAttr(t.id)}">${tplOptionLabel(t,`（${escapeHtml((t.style||{}).spec||'')}）`)}</option>`).join('');
+    list.map(t=>`<option value="${tplAttr(t.id)}">${tplOptionLabel(t,`（${escapeHtml((t.style||{}).spec||'')}${tplRegionTag(t)}）`)}</option>`).join('');
   if(cur && list.some(t=>t.id===cur)) sel.value=cur;
 }
 
@@ -4992,7 +5193,7 @@ function renderMatScripts(){
       <span class="topic" title="${escapeHtml(s.topic_text||'')}">${escapeHtml(s.topic_text||'')}</span>
       <textarea class="sub-edit" rows="1" placeholder="口播脚本，必填" onfocus="this.rows=5" onblur="this.rows=1;matEditScript('${s.id}','subtitle',this.value)" oninput="autoGrowSub(this)">${escapeHtml(s.subtitle||'')}</textarea>
       <input type="text" value="${escapeHtml(s.title||'')}" placeholder="视频标题" onchange="matEditScript('${s.id}','title',this.value)">
-      <input type="text" value="${escapeHtml(s.cover_copy||'')}" placeholder="封面文案" onchange="matEditScript('${s.id}','cover_copy',this.value)">
+      <input type="text" value="${escapeHtml(s.cover_copy||'')}" placeholder="封面文案（多区域用 | 分段）" onchange="matEditScript('${s.id}','cover_copy',this.value)">
       <button class="rm" onclick="matDelScript('${s.id}')" title="删除该条">×</button>
     </div>`).join('');
 }
@@ -6720,6 +6921,16 @@ async function pollTasks(){
           toast('字幕重烧失败：'+(t.log||t.stage||'未知'),'error');
         }
       }
+      // AI 生图完成：在面板内填入结果缩略图（独立于 handledDone）
+      if(aigenWatch.has(t.id) && (t.status==='done' || t.status==='failed')){
+        aigenWatch.delete(t.id);
+        if(t.status==='done'){
+          toast('AI 生图完成，共 '+((t.outputs||[]).length)+' 张','ok');
+          renderAgResults(t.id, t.outputs||[]);
+        }else{
+          toast('AI 生图失败：'+(t.log||t.stage||'未知'),'error');
+        }
+      }
       if(t.status==='done' && !handledDone.has(t.id)){
         handledDone.add(t.id);
         if(!historicalIds.has(t.id)){ await onTaskDone(t); }
@@ -6974,16 +7185,21 @@ async function refreshFonts(){
   toast(n ? `字体已刷新：共 ${FONTS.length} 项（应用自带字体）`
           : `应用字体目录为空，已加载 ${FONTS.length} 个系统字体兜底`, n?'info':'warning');
 }
+function tplRegionTag(t){
+  const rs=(t&&t.style||{}).regions;
+  return (Array.isArray(rs)&&rs.length) ? ' · '+rs.length+'处布局' : '';
+}
 async function loadTemplates(){
   try{
     const list = await (await fetch('/api/text-templates')).json();
-    window.__textTplList = list;   // 文案生产「④封面制作」的模板下拉共用此列表
+    window.__textTplList = list;   // 文案生产「④封面制作」与 AI 生图「④文字布局」共用此列表
     const sel = document.getElementById('tx_template');
     const cur = sel.value;
     sel.innerHTML = '<option value="">— 请先创建/选择模板 —</option>' +
-      list.map(t=>`<option value="${tplAttr(t.id)}">${tplOptionLabel(t,`（${escapeHtml((t.style||{}).spec||'')}）`)}</option>`).join('');
+      list.map(t=>`<option value="${tplAttr(t.id)}">${tplOptionLabel(t,`（${escapeHtml((t.style||{}).spec||'')}${tplRegionTag(t)}）`)}</option>`).join('');
     if(cur) sel.value = cur;
     fillMatCoverTpl();
+    if(typeof fillAgLayoutSelect==='function') fillAgLayoutSelect();
   }catch(e){}
 }
 function normHex(h){ h=(h||'#000000').trim(); if(h[0]!=='#') h='#'+h; if(h.length===4) h='#'+h[1]+h[1]+h[2]+h[2]+h[3]+h[3]; return h.slice(0,7); }
@@ -7018,6 +7234,12 @@ async function openCreator(tpl){
   document.getElementById('tpl_y').value = Math.round(((s.pos&&s.pos.y!=null)?s.pos.y:0.5)*100);
   document.getElementById('tpl_anchor').value = s.anchor||'center';
   const sh=document.getElementById('tpl_shared'); if(sh) sh.checked = tpl ? !!tpl.shared : false;
+  // 多区域模板：恢复区域并切到 multi 模式
+  lgRegions=(s.regions||[]).map(r=>Object.assign({},r));
+  lgActive=lgRegions.length?0:-1;
+  setLgMode(lgRegions.length?'multi':'single', true);
+  lgEnsureBound();
+  if(lgRegions.length) lgLoadActive();
   syncCreatorLabels();
   updatePvSpec('tpl');
   updatePreview();
@@ -7644,6 +7866,193 @@ function ptplUseEditTemplate(){
   closePtplUsePop();
   openPtplEditor(id);   // 修改后统一存回模板中心
 }
+/* ============ 多区域文字布局编辑器（模板中心 · 图片模板） ============ */
+let lgMode='single';        // single（原单区域）/ multi（多区域布局）
+let lgRegions=[];           // [{id,text,enabled,...style}]
+let lgActive=-1;           // 当前选中的区域下标
+let lgDraft=null;          // 预览图拖拽草稿 {x,y,w,h}
+let lgStart=null;
+let lgBound=false;
+
+function setLgMode(mode, skipForm){
+  lgMode=mode;
+  const multi=mode==='multi';
+  const b1=document.getElementById('lgModeSingle'), b2=document.getElementById('lgModeMulti');
+  if(b1) b1.classList.toggle('on',!multi);
+  if(b2) b2.classList.toggle('on',multi);
+  const box=document.getElementById('lgRegionBox'); if(box) box.style.display=multi?'':'none';
+  const wrap=document.getElementById('lgPvWrap'), pv=document.getElementById('tpl_preview');
+  if(wrap) wrap.style.display=multi?'':'none';
+  if(pv) pv.style.display=multi?'none':'';
+  if(multi){
+    if(!lgRegions.length) lgRegions=[newLgRegion()];
+    lgActive=0;
+    renderLgRegions();
+    if(!skipForm) lgLoadActive();
+    updatePreview();
+  }else{
+    if(!skipForm && lgRegions.length && typeof toast==='function')
+      toast('已切回单区域：保存时不会保留 '+lgRegions.length+' 处布局，切回多区域可恢复','warning');
+    updatePreview();
+  }
+}
+function newLgRegion(){
+  const s=collectStyle();
+  return Object.assign({}, s, {
+    id:'r'+Math.random().toString(36).slice(2,8),
+    text:'', enabled:true,
+    pos:{x:0.5,y:0.5}, size_ratio:0.07
+  });
+}
+function renderLgRegions(){
+  const el=document.getElementById('lgRegionList'); if(!el) return;
+  const cnt=document.getElementById('lgRegionCount'); if(cnt) cnt.textContent=lgRegions.length;
+  el.innerHTML=lgRegions.map((r,i)=>`<div class="lg-reg-item ${i===lgActive?'on':''}" onclick="lgSelect(${i})">
+    <input type="checkbox" ${r.enabled!==false?'checked':''} onclick="event.stopPropagation();lgToggle(${i},this.checked)" title="启用/停用该区域">
+    <span class="lg-no">${i+1}</span>
+    <input type="text" class="lg-inline-text" value="${escapeHtml(r.text||'')}" placeholder="该处预设文案（可留空）" onclick="event.stopPropagation()" oninput="lgSetText(${i},this.value)">
+    <span class="lg-pos">${Math.round((r.pos?.x||0)*100)},${Math.round((r.pos?.y||0)*100)}%</span>
+    <button type="button" class="lg-del" onclick="event.stopPropagation();lgDelete(${i})" title="删除该区域">×</button>
+  </div>`).join('');
+  lgDrawBoxes();
+}
+function lgSetText(i,v){
+  if(!lgRegions[i]) return;
+  lgRegions[i].text=v;
+  if(i===lgActive){ const t=document.getElementById('lgCurText'); if(t && t.value!==v) t.value=v; }
+  if(typeof schedulePreview==='function') schedulePreview();
+}
+function lgSyncListText(){
+  const items=document.querySelectorAll('#lgRegionList .lg-inline-text');
+  if(items[lgActive] && lgRegions[lgActive]) items[lgActive].value=lgRegions[lgActive].text||'';
+}
+function lgSaveExtra(){
+  if(lgMode!=='multi'||lgActive<0||!lgRegions[lgActive]) return;
+  const mw=parseFloat((document.getElementById('lgMaxW')||{}).value||86)/100;
+  const ls=parseFloat((document.getElementById('lgLineSpacing')||{}).value||1.2);
+  lgRegions[lgActive].max_width_ratio=Math.max(0.15,Math.min(0.95,mw));
+  lgRegions[lgActive].line_spacing=Math.max(0.8,Math.min(2.5,ls));
+  lgDrawBoxes();
+  if(typeof schedulePreview==='function') schedulePreview();
+}
+function lgSelect(i){
+  lgSaveActive();       // 先把当前表单写回旧区域
+  lgActive=i; lgLoadActive(); renderLgRegions();
+}
+function lgToggle(i,on){ lgRegions[i].enabled=on; renderLgRegions(); updatePreview(); }
+function lgDelete(i){
+  if(lgRegions.length<=1){ toast('至少保留一个区域','warning'); return; }
+  lgRegions.splice(i,1);
+  lgActive=Math.min(lgActive,lgRegions.length-1);
+  lgLoadActive(); renderLgRegions(); updatePreview();
+}
+function addLgRegion(){
+  lgSaveActive();
+  const r=newLgRegion();
+  const base=lgRegions[lgActive]||lgRegions[0]||{};
+  Object.assign(r,{spec:base.spec,font:base.font,color:base.color,
+    stroke:base.stroke,shadow:base.shadow,opacity:base.opacity,size_ratio:base.size_ratio});
+  lgRegions.push(r); lgActive=lgRegions.length-1;
+  lgLoadActive(); renderLgRegions(); updatePreview();
+  toast('已添加区域，请在预览图上拖拽定位','ok');
+}
+function lgSaveActive(){
+  if(lgMode!=='multi'||lgActive<0||!lgRegions[lgActive]) return;
+  const s=collectStyle();
+  // 最大宽度 / 行距不在单区域表单里，多区域模式下单独收集
+  const mw=document.getElementById('lgMaxW'), ls=document.getElementById('lgLineSpacing');
+  if(mw) s.max_width_ratio=Math.max(0.15,Math.min(0.95,(parseFloat(mw.value)||86)/100));
+  if(ls) s.line_spacing=Math.max(0.8,Math.min(2.5,parseFloat(ls.value)||1.2));
+  lgRegions[lgActive]=Object.assign({},lgRegions[lgActive],s,{
+    id:lgRegions[lgActive].id,
+    text:(document.getElementById('lgCurText')||{}).value||'',
+    enabled:lgRegions[lgActive].enabled!==false
+  });
+}
+function lgLoadActive(){
+  const r=lgRegions[lgActive]; if(!r) return;
+  const set=(id,v)=>{ const el=document.getElementById(id); if(el) el.value=v; };
+  set('tpl_spec',r.spec||'9:16');
+  set('tpl_font',r.font||'');
+  set('tpl_color',normHex(r.color||'#FFFFFF'));
+  const _fs=fsFromStyle(r); setFsBtns('tpl',_fs.bold,_fs.italic,_fs.underline);
+  set('tpl_stroke',(r.stroke&&r.stroke.width)||0);
+  set('tpl_stroke_color',normHex(r.stroke&&r.stroke.color||'#000000'));
+  set('tpl_shadow',(r.shadow&&r.shadow.width)||0);
+  set('tpl_shadow_color',normHex(r.shadow&&r.shadow.color||'#000000'));
+  set('tpl_opacity',Math.round((r.opacity||1)*100));
+  set('tpl_size',Math.round((r.size_ratio||0.06)*100));
+  set('tpl_x',Math.round(((r.pos&&r.pos.x!=null)?r.pos.x:0.5)*100));
+  set('tpl_y',Math.round(((r.pos&&r.pos.y!=null)?r.pos.y:0.5)*100));
+  set('tpl_anchor',r.anchor||'center');
+  set('lgMaxW',Math.round((r.max_width_ratio||0.86)*100));
+  set('lgLineSpacing',r.line_spacing||1.2);
+  let t=document.getElementById('lgCurText');
+  if(t) t.value=r.text||'';
+  syncCreatorLabels(); updatePvSpec('tpl');
+}
+function lgDrawBoxes(){
+  const wrap=document.getElementById('lgPvWrap'); if(!wrap) return;
+  wrap.querySelectorAll('.lg-pv-box').forEach(n=>n.remove());
+  lgRegions.forEach((r,i)=>{
+    if(!r.pos) return;
+    const d=document.createElement('div');
+    d.className='lg-pv-box'+(i===lgActive?' on':'');
+    d.style.left=(r.pos.x*100)+'%'; d.style.top=(r.pos.y*100)+'%';
+    d.style.width=Math.round((r.max_width_ratio||0.86)*100)+'%';
+    d.style.height='8%';
+    d.style.transform='translate(-50%,-50%)';
+    wrap.appendChild(d);
+    const num=document.createElement('div'); num.className='lg-pv-num';
+    num.style.left=(r.pos.x*100)+'%'; num.style.top=(r.pos.y*100)+'%';
+    num.textContent=String(i+1);
+    wrap.appendChild(num);
+  });
+}
+function lgEnsureBound(){
+  if(lgBound) return;
+  const wrap=document.getElementById('lgPvWrap'); const img=document.getElementById('lgPvImg');
+  if(!wrap||!img) return;
+  lgBound=true;
+  const pos=e=>{
+    const rect=img.getBoundingClientRect();
+    if(!rect.width||!rect.height) return null;
+    return {x:Math.min(Math.max((e.clientX-rect.left)/rect.width,0),1),
+            y:Math.min(Math.max((e.clientY-rect.top)/rect.height,0),1)};
+  };
+  wrap.addEventListener('pointerdown',e=>{
+    if(lgMode!=='multi'||e.button!==0) return;
+    if(e.target.closest('.lg-pv-box')) return;
+    lgStart=pos(e); if(lgStart) e.preventDefault();
+  });
+  window.addEventListener('pointermove',e=>{
+    if(!lgStart) return;
+    const p=pos(e); if(!p) return;
+    lgDraft={x:Math.min(lgStart.x,p.x),y:Math.min(lgStart.y,p.y),
+             w:Math.abs(p.x-lgStart.x),h:Math.abs(p.y-lgStart.y)};
+    const box=document.getElementById('lgPvDraft');
+    if(box){ box.style.display='block'; box.style.left=(lgDraft.x*100)+'%';
+      box.style.top=(lgDraft.y*100)+'%'; box.style.width=(lgDraft.w*100)+'%';
+      box.style.height=(lgDraft.h*100)+'%'; }
+  });
+  window.addEventListener('pointerup',()=>{
+    if(!lgStart) return;
+    lgStart=null;
+    const d=document.getElementById('lgPvDraft'); if(d) d.style.display='none';
+    if(!lgDraft||lgDraft.w<0.02||lgDraft.h<0.01){ lgDraft=null; return; }
+    lgSaveActive();
+    const r=newLgRegion();
+    r.pos={x:lgDraft.x+lgDraft.w/2,y:lgDraft.y+lgDraft.h/2};
+    r.max_width_ratio=Math.max(0.15,Math.min(0.95,lgDraft.w));
+    const base=lgRegions[lgActive]||lgRegions[0]||{};
+    Object.assign(r,{spec:base.spec,font:base.font,color:base.color,stroke:base.stroke,
+      shadow:base.shadow,opacity:base.opacity,size_ratio:base.size_ratio});
+    lgRegions.push(r); lgActive=lgRegions.length-1;
+    lgDraft=null; lgLoadActive(); renderLgRegions(); updatePreview();
+    toast('已新增区域，请在左侧填写该处文案','ok');
+  });
+}
+
 function collectStyle(){
   const g=id=>document.getElementById(id);
   const bold=fsOn('tpl','bold'), italic=fsOn('tpl','italic'), underline=fsOn('tpl','underline');
@@ -7660,6 +8069,17 @@ function collectStyle(){
     anchor:g('tpl_anchor').value,
     size_ratio:(parseInt(g('tpl_size').value)||6)/100,
   };
+}
+/* 收集完整样式（含多区域）：新增统一入口，老 collectStyle 保持单区域语义供各处复用 */
+function collectFullStyle(){
+  const base=collectStyle();
+  if(lgMode==='multi'){
+    lgSaveActive();
+    base.regions=lgRegions.map(r=>Object.assign({},r));
+  }else{
+    base.regions=[];
+  }
+  return base;
 }
 function syncCreatorLabels(){
   document.getElementById('tpl_op_val').textContent = (document.getElementById('tpl_opacity').value||100)+'%';
@@ -7682,7 +8102,9 @@ function updatePvSpec(kind){
   if(!out) return;
   const sel=document.getElementById(kind==='tpl'?'tpl_spec':'vtpl_spec');
   const v=(sel&&sel.value)||'9:16';
-  out.textContent=v+' · '+(v==='9:16'?'1080×1920':'1920×1080');
+  const dims={'9:16':'1080×1920','16:9':'1920×1080','1:1':'1280×1280',
+    '3:4':'1200×1600','4:3':'1600×1200','2:3':'1200×1800','3:2':'1800×1200','21:9':'2520×1080'};
+  out.textContent=v+' · '+(dims[v]||'1080×1920');
 }
 function schedulePreview(){ clearTimeout(previewTimer); previewTimer=setTimeout(updatePreview, 250); }
 /* 模板编辑快捷键：Ctrl/⌘+S 保存，Esc 取消 */
@@ -7706,18 +8128,26 @@ document.addEventListener('keydown', e=>{
 });
 async function updatePreview(){
   const fd=new FormData();
-  fd.append('style', JSON.stringify(collectStyle()));
+  fd.append('style', JSON.stringify(collectFullStyle()));
   const _pvLines = (document.getElementById('tx_content').value||'').split('\n').map(s=>s.trim()).filter(Boolean);
   fd.append('text', _pvLines[0] || '光影工坊 · 图片加文字');
   const bg=document.getElementById('tpl_bg').files[0];
   if(bg) fd.append('bg', bg);
   try{
     const r=await fetch('/api/text-templates/preview',{method:'POST',body:fd});
-    if(r.ok){ const b=await r.blob(); const img=document.getElementById('tpl_preview'); const u=URL.createObjectURL(b); if(img.src) URL.revokeObjectURL(img.src); img.src=u; const eh=document.getElementById('tpl_pv_empty'); if(eh) eh.style.display='none'; }
+    if(r.ok){
+      const b=await r.blob(); const u=URL.createObjectURL(b);
+      const img=document.getElementById(lgMode==='multi'?'lgPvImg':'tpl_preview');
+      if(img){ if(img.src) URL.revokeObjectURL(img.src); img.src=u; }
+      const other=document.getElementById(lgMode==='multi'?'tpl_preview':'lgPvImg');
+      if(other && other.src) other.src=u;
+      const eh=document.getElementById('tpl_pv_empty'); if(eh) eh.style.display='none';
+      if(lgMode==='multi') lgDrawBoxes();
+    }
   }catch(e){}
 }
 async function saveTextTemplate(){
-  const style=collectStyle();
+  const style=collectFullStyle();
   const name=(document.getElementById('tpl_name').value||'').trim() || '未命名模板';
   const sh=document.getElementById('tpl_shared');
   const payload={ name, style, shared:!!(sh&&sh.checked) };
@@ -8126,11 +8556,15 @@ function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;
 async function populateAiModelSelectors(){
   if(isGuest()) return;
   try{
-    const [t, ts] = await Promise.all([
+    const [t, ts, ig] = await Promise.all([
       fetch('/api/ai/models?capability=text').then(r=>r.json()),
       fetch('/api/ai/models?capability=tts').then(r=>r.json()),
+      fetch('/api/ai/models?capability=image').then(r=>r.json()),
     ]);
     fillSelect('tx_model', (t.data&&t.data.models)||[], null);
+    // AI 生图：图片能力模型下拉
+    fillSelect('ag_model', (ig.data&&ig.data.models)||[], null);
+    if(document.getElementById('ag_model')) onAgModelChange();
     // 文案生产：选题 / 脚本用文本模型，配音用 TTS 模型
     fillSelect('mat_topic_model', (t.data&&t.data.models)||[], null);
     fillSelect('mat_script_model', (t.data&&t.data.models)||[], null);
@@ -8158,6 +8592,446 @@ async function fillSelect(selId, models, savedVal){
     (models||[]).map(m=>`<option value="${m.id}">${esc(m.name)}（${esc(m.provider_label)}）${m.is_default?' ★默认':''}</option>`).join('');
   if(cur && (models||[]).some(m=>m.id===cur)) sel.value = cur;
 }
+
+/* ============ AI 生图（图片处理 · Live 图提取之后） ============ */
+let agCaps = null;                          // 当前模型能力矩阵
+let agRefs = [];                            // 参考图：本地文件 File 对象；空间图由 spaceSel.aigen 承载
+const AG_RES_RANK = {'1K':1,'2K':2,'4K':3,'8K':4};
+
+function agEl(id){ return document.getElementById(id); }
+
+function updateAgStat(){
+  const el = agEl('agStat'); if(!el) return;
+  const n = agRefs.length + (spaceSel.aigen||[]).length;
+  const parts = [];
+  if(n) parts.push(`参考图 <b>${n}</b> 张`);
+  const res = (agEl('ag_res')||{}).value||'1K';
+  const cnt = parseInt((agEl('ag_count')||{}).value||'1',10);
+  parts.push(`${res} · ${cnt} 张`);
+  el.innerHTML = parts.join(' · ');
+}
+
+function renderAgResults(tid, outputs){
+  const grid = agEl('agResultGrid'); if(!grid) return;
+  if(!(outputs||[]).length){ grid.innerHTML=''; return; }
+  grid.innerHTML = outputs.map(name=>{
+    const url='/api/output/'+encodeURIComponent(name)+'?tid='+encodeURIComponent(tid);
+    return `<div class="tpl-card"><a href="${url}" target="_blank" title="${esc(name)} · 点击新窗口查看大图">`
+      + `<img src="${url}" style="width:100%;height:140px;object-fit:cover;border-radius:6px" loading="lazy"></a>`
+      + `<span class="hint" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(name)}</span>`
+      + `<a class="lnk" href="${url}" download="${esc(name)}">下载</a></div>`;
+  }).join('');
+}
+
+function renderAgRefGrid(){
+  const grid = agEl('agRefGrid'); if(!grid) return;
+  let html = '';
+  agRefs.forEach((f,i)=>{
+    const url = URL.createObjectURL(f);
+    // 角标编号 = 后端 refs 顺序（本地图在前），对应提示词里的 @图N
+    html += `<div class="tpl-card" style="position:relative"><img src="${url}" style="width:100%;height:90px;object-fit:cover;border-radius:6px">`
+         +  `<span style="position:absolute;top:4px;left:4px;background:#c0392b;color:#fff;font-size:11px;line-height:1;padding:3px 6px;border-radius:4px;font-weight:700;z-index:1" title="提示词里用 @图${i+1} 引用这张">图${i+1}</span>`
+         +  `<span class="hint" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(f.name)}">${esc(f.name)}</span>`
+         +  `<button class="btn-ghost btn-sm" style="position:absolute;top:2px;right:2px" onclick="removeAgRef(${i})">✕</button></div>`;
+  });
+  if(!html) html = '<div class="empty" style="grid-column:1/-1">未添加参考图（纯提示词生图）</div>';
+  grid.innerHTML = html;
+}
+
+function addAgRefs(files){
+  for(const f of (files||[])){
+    if(!/^image\//i.test(f.type)){ toast('参考图仅支持图片文件','warn'); continue; }
+    agRefs.push(f);
+  }
+  agEl('agFileInput').value='';
+  renderAgRefGrid(); renderSpaceSel('aigen'); updateAgStat();
+}
+
+function removeAgRef(i){ agRefs.splice(i,1); renderAgRefGrid(); renderSpaceSel('aigen'); updateAgStat(); }
+function clearAgRefs(){
+  agRefs=[]; spaceSel.aigen=[];
+  renderAgRefGrid(); renderSpaceSel('aigen'); updateAgStat();
+}
+
+// 选中模型 → 查询能力 → 灰掉不支持项
+async function onAgModelChange(){
+  const modelId = (agEl('ag_model')||{}).value||'';
+  const hint = agEl('agCapHint'); const capBox = agEl('agModelCap');
+  agCaps = null;
+  if(!modelId){
+    if(hint) hint.textContent='请先在「AI 大模型」添加并配置一个具「图片」能力的模型，再选择模型开始生图。';
+    if(capBox) capBox.textContent='选择模型后会显示该模型支持的能力，不支持的选项会自动灰掉并说明原因。';
+    return;
+  }
+  try{
+    const j = await fetch('/api/ai-gen/caps?model_id='+encodeURIComponent(modelId)).then(r=>r.json());
+    if(!j.ok){ if(hint){ hint.textContent=j.error||'能力查询失败'; hint.style.color='#c0392b'; } return; }
+    agCaps = j.cap;
+    if(hint){ hint.textContent=''; }
+    const c = agCaps;
+    if(capBox) capBox.innerHTML = `当前模型：<b>${esc(c.label||'')}</b> · 最高 ${esc(c.max_resolution)} · `
+      + `最多 ${c.max_count} 张 · ${c.transparent?'支持':'不支持'}透明背景 · ${c.multi_ref?'支持':'不支持'}多参考图`
+      + (c.async?' · 异步生成（约 1-2 分钟）':'');
+    // 分辨率：禁用超出最大能力
+    document.querySelectorAll('#ag_res option').forEach(o=>{
+      o.disabled = AG_RES_RANK[o.value] > AG_RES_RANK[c.max_resolution];
+      o.title = o.disabled ? ('当前模型最高支持 '+c.max_resolution) : '';
+    });
+    const rSel=agEl('ag_res');
+    if(rSel && AG_RES_RANK[rSel.value] > AG_RES_RANK[c.max_resolution]) rSel.value='1K';
+    // 比例
+    document.querySelectorAll('#ag_aspect option').forEach(o=>{
+      o.disabled = (c.aspects||[]).length>0 && !c.aspects.includes(o.value);
+      o.title = o.disabled ? '当前模型不支持该比例' : '';
+    });
+    const aSel=agEl('ag_aspect');
+    if(aSel && aSel.disabled) aSel.value='auto';
+    // 背景
+    const bgOpt=document.querySelector('#ag_bg option[value="transparent"]');
+    if(bgOpt){ bgOpt.disabled=!c.transparent; bgOpt.title=c.transparent?'':'当前模型不支持透明背景'; }
+    const bgSel=agEl('ag_bg');
+    if(bgSel && bgSel.value==='transparent' && !c.transparent) bgSel.value='auto';
+    // 数量上限
+    const cnt=agEl('ag_count');
+    if(cnt){ cnt.max=c.max_count; if(parseInt(cnt.value,10)>c.max_count) cnt.value=c.max_count; }
+    // 原创度 / 参考图提示
+    const oHint=agEl('agOrigHint');
+    if(oHint) oHint.textContent = c.originality
+      ? '原创度越低越贴近参考图，越高越自由创作。'
+      : '当前模型不支持原创度调节，该设置将被忽略；参考图建议用 1 张。';
+    const rHint=agEl('agRefHint');
+    if(rHint) rHint.textContent = c.multi_ref
+      ? '可添加多张参考图；部分模型有张数上限，超出会取前几张。'
+      : '当前模型仅支持单张参考图，多张时只取第一张。';
+    // 字体库下拉（首次）
+    fillAgFonts();
+    updateAgStat();
+  }catch(e){ if(hint){ hint.textContent='能力查询失败：'+(e.message||e); hint.style.color='#c0392b'; } }
+}
+
+function fillAgFonts(){
+  const sel=agEl('ag_font');
+  // 不能因为字体已填充就直接 return：布局模板下拉是另一个控件，必须每次都联动刷新
+  if(sel && !(sel.options&&sel.options.length>1)){
+    const fonts = (typeof FONTS!=='undefined' && FONTS) ? FONTS : [];
+    // 第一项固定「不指定」：后端收到空值自动用应用默认字体，只有主动选了才用指定字体
+    sel.innerHTML = '<option value="">不指定（系统默认字体）</option>' + fonts.map(f=>{
+      const v=(f&&f.name)||f;
+      return `<option value="${esc(String(v))}">${esc(String(v))}</option>`;
+    }).join('');
+  }
+  fillAgLayoutSelect();
+}
+function fillAgLayoutSelect(){
+  const sel=agEl('ag_layout_id'); if(!sel) return;
+  const cur=sel.value;
+  const src=(typeof window.__textTplList==='object'&&window.__textTplList)?window.__textTplList:[];
+  const layouts=src.filter(t=>t.style&&Array.isArray(t.style.regions)&&t.style.regions.length);
+  sel.innerHTML='<option value="">不使用（文案叠在默认位置）</option>'
+    + layouts.map(t=>`<option value="${t.id}">${esc(t.name||'未命名布局')}（${t.style.regions.length} 处）</option>`).join('');
+  if(cur&&layouts.some(t=>t.id===cur)) sel.value=cur;
+}
+function clearAgLayout(){
+  agLpApplied=null; agLpRegions=[]; agLpActive=-1; agLpTargetLabel='';
+  const sel=agEl('ag_layout_id'); if(sel) sel.value='';
+  const st=document.getElementById('agLayoutState'); if(st) st.innerHTML='';
+  toast('已清除文字布局；若「添加文案」文本框有内容，将叠在默认位置','ok');
+}
+
+/* ============ AI 生图：参考图文字布局框选 ============ */
+let agLpRegions=[];        // [{id,text,pos,max_width_ratio,size_ratio,color,anchor,font}]
+let agLpActive=-1;
+let agLpApplied=null;      // 已确认使用的布局 {name,regions,spec}
+let agLpDraft=null, agLpStart=null, agLpBound=false;
+let agLpSources=[];        // 弹窗打开时的参考图源（顺序与 refs / @图N 一致）
+let agLpTargetIdx=-1;       // 当前作为框选画布的参考图下标
+let agLpTargetLabel='';     // 上次应用的基准图标签，重新打开时按标签恢复
+
+/* 统一参考图源：本地图在前、空间图在后，编号与提交给后端的 refs、提示词 @图N 完全一致 */
+function agRefSources(){
+  const out=[];
+  const locals=(typeof agRefs!=='undefined'&&agRefs)?agRefs:[];
+  locals.forEach((f,i)=>out.push({idx:i,label:'图'+(i+1),name:f.name||('本地图片'+(i+1)),
+    url:URL.createObjectURL(f),blob:true,selectable:true}));
+  const off=locals.length;
+  const spaces=(typeof spaceSel!=='undefined'&&spaceSel.aigen)?spaceSel.aigen:[];
+  spaces.forEach((x,i)=>{
+    const isMat=String(x.rel||'').startsWith('mat:');
+    out.push({idx:off+i,label:'图'+(off+i+1),name:x.name||('空间图片'+(i+1)),
+      url:isMat?('/api/material/asset/'+encodeURIComponent(String(x.rel).slice(4)))
+               :('/api/space/file?path='+encodeURIComponent(x.rel)+'&inline=1'),
+      blob:false,selectable:!x.dir});
+  });
+  return out;
+}
+function agLpReleaseSources(){
+  (agLpSources||[]).forEach(s=>{ if(s.blob&&s.url&&s.url.indexOf('blob:')===0) URL.revokeObjectURL(s.url); });
+  agLpSources=[];
+}
+function agLpRenderTargetBar(){
+  const bar=document.getElementById('agLpTargetBar'); if(!bar) return;
+  const list=agLpSources||[];
+  if(list.length<=1){ bar.style.display='none'; bar.innerHTML=''; return; }
+  bar.style.display='';
+  bar.innerHTML='<div class="ag-tgt-bar"><span class="lb">版式基准图（选一张作为框选画布）：</span><div class="ag-tgt-list">'
+    + list.map((s,i)=>`<div class="ag-tgt-item ${i===agLpTargetIdx?'on':''} ${s.selectable?'':'dis'}" `
+      + `title="${esc(s.label)} · ${esc(s.name)}${s.selectable?'':'（目录不能作为基准）'}" `
+      + (s.selectable?`onclick="agLpSetTarget(${i})"`:'')
+      + `><img src="${esc(s.url)}" alt="">${esc(s.label)}</div>`).join('')
+    + '</div></div>';
+}
+function agLpSetTarget(i){
+  const s=(agLpSources||[])[i]; if(!s||!s.selectable) return;
+  agLpTargetIdx=i;
+  const img=document.getElementById('agLpImg');
+  img.onload=()=>{ agLpDraw(); };
+  img.src=s.url;   // 框是相对比例，切换基准图后位置保持不变，正是 1:1 复刻语义
+  agLpRenderTargetBar();
+  agLpDraw();
+}
+function openAgLayoutPicker(){
+  agLpReleaseSources();
+  agLpSources=agRefSources();
+  if(!agLpSources.length){ toast('请先添加一张参考图，再框选布局','warning'); return; }
+  let idx=agLpSources.findIndex(s=>s.selectable);
+  if(idx<0){ toast('已添加的参考图都是目录，请改为添加具体图片文件','warning'); return; }
+  // 重新打开时优先恢复上次应用的基准图（按标签匹配，增删图导致序号变化也不会错位）
+  if(agLpTargetLabel){
+    const k=agLpSources.findIndex(s=>s.selectable&&s.label===agLpTargetLabel);
+    if(k>=0) idx=k;
+  }
+  agLpTargetIdx=idx;
+  const img=document.getElementById('agLpImg');
+  img.onload=()=>{ agLpDraw(); };
+  img.src=agLpSources[idx].url;
+  // 重新打开时恢复上次已应用的区域，方便继续微调而不是从零重框
+  if(!agLpRegions.length && agLpApplied && Array.isArray(agLpApplied.regions))
+    agLpRegions=agLpApplied.regions.map(r=>Object.assign({},r));
+  agLpActive=agLpRegions.length?0:-1;
+  agLpEnsureBound();
+  agLpRenderTargetBar(); agLpRenderList(); agLpDraw(); agLpLoadActive();
+  document.getElementById('agLayoutMask').style.display='flex';
+}
+function closeAgLayoutPicker(){
+  agLpReleaseSources();
+  document.getElementById('agLayoutMask').style.display='none';
+}
+function agLpEnsureBound(){
+  if(agLpBound) return;
+  const wrap=document.getElementById('agLpWrap'), img=document.getElementById('agLpImg');
+  if(!wrap||!img) return;
+  agLpBound=true;
+  const pos=e=>{
+    const rect=img.getBoundingClientRect();
+    if(!rect.width||!rect.height) return null;
+    return {x:Math.min(Math.max((e.clientX-rect.left)/rect.width,0),1),
+            y:Math.min(Math.max((e.clientY-rect.top)/rect.height,0),1)};
+  };
+  wrap.addEventListener('pointerdown',e=>{
+    if(e.button!==0||e.target.closest('.lg-pv-box')) return;
+    agLpStart=pos(e); if(agLpStart) e.preventDefault();
+  });
+  window.addEventListener('pointermove',e=>{
+    if(!agLpStart) return;
+    const p=pos(e); if(!p) return;
+    agLpDraft={x:Math.min(agLpStart.x,p.x),y:Math.min(agLpStart.y,p.y),
+      w:Math.abs(p.x-agLpStart.x),h:Math.abs(p.y-agLpStart.y)};
+    const box=document.getElementById('agLpDraft');
+    if(box){ box.style.display='block'; box.style.left=(agLpDraft.x*100)+'%';
+      box.style.top=(agLpDraft.y*100)+'%'; box.style.width=(agLpDraft.w*100)+'%';
+      box.style.height=(agLpDraft.h*100)+'%'; }
+  });
+  window.addEventListener('pointerup',()=>{
+    if(!agLpStart) return;
+    agLpStart=null;
+    const box=document.getElementById('agLpDraft'); if(box) box.style.display='none';
+    if(!agLpDraft||agLpDraft.w<0.02||agLpDraft.h<0.01){ agLpDraft=null; return; }
+    agLpRegions.push({id:'a'+Math.random().toString(36).slice(2,8),text:'',
+      pos:{x:agLpDraft.x+agLpDraft.w/2,y:agLpDraft.y+agLpDraft.h/2},
+      max_width_ratio:Math.max(0.15,Math.min(0.95,agLpDraft.w)),
+      size_ratio:0.07,color:'#FFFFFF',anchor:'center',font:'',enabled:true,
+      stroke:{width:2,color:'#000000'},shadow:{width:0,color:'#000000'},
+      opacity:1,bold:false,weight:400,line_spacing:1.2});
+    agLpActive=agLpRegions.length-1;
+    agLpDraft=null; agLpRenderList(); agLpDraw(); agLpLoadActive();
+  });
+}
+function agLpDraw(){
+  const wrap=document.getElementById('agLpWrap'); if(!wrap) return;
+  wrap.querySelectorAll('.lg-pv-box,.lg-pv-num').forEach(n=>n.remove());
+  agLpRegions.forEach((r,i)=>{
+    const d=document.createElement('div');
+    d.className='lg-pv-box'+(i===agLpActive?' on':'');
+    d.style.left=(r.pos.x*100)+'%'; d.style.top=(r.pos.y*100)+'%';
+    d.style.width=Math.round((r.max_width_ratio||0.86)*100)+'%'; d.style.height='8%';
+    d.style.transform='translate(-50%,-50%)';
+    wrap.appendChild(d);
+    const n=document.createElement('div'); n.className='lg-pv-num';
+    n.style.left=(r.pos.x*100)+'%'; n.style.top=(r.pos.y*100)+'%'; n.textContent=String(i+1);
+    wrap.appendChild(n);
+  });
+  const h=document.getElementById('agLpHint');
+  const cur=(agLpSources||[])[agLpTargetIdx];
+  const base=cur?(' · 基准 '+cur.label):'';
+  if(h) h.textContent=agLpRegions.length
+    ? ('已框选 '+agLpRegions.length+' 处区域'+base+' · 点击列表项可编辑文案')
+    : ('尚未框选区域'+base+' · 在图上拖拽画框');
+}
+function agLpRenderList(){
+  const el=document.getElementById('agLpRegionList'); if(!el) return;
+  el.innerHTML=agLpRegions.map((r,i)=>`<div class="lg-reg-item ${i===agLpActive?'on':''}" onclick="agLpSelect(${i})">
+    <input type="checkbox" ${r.enabled!==false?'checked':''} onclick="event.stopPropagation();agLpToggle(${i},this.checked)" title="启用/停用该区域">
+    <span class="lg-no">${i+1}</span>
+    <input type="text" class="lg-inline-text" value="${escapeHtml(r.text||'')}" placeholder="该处文案" onclick="event.stopPropagation()" oninput="agLpSetText(${i},this.value)">
+    <span class="lg-pos">${Math.round((r.pos?.x||0)*100)},${Math.round((r.pos?.y||0)*100)}%</span>
+    <button type="button" class="lg-del" onclick="event.stopPropagation();agLpDelete(${i})" title="删除该区域">×</button>
+  </div>`).join('');
+}
+function agLpToggle(i,on){ if(agLpRegions[i]) agLpRegions[i].enabled=on; agLpRenderList(); agLpDraw(); }
+function agLpSetText(i,v){
+  if(!agLpRegions[i]) return;
+  agLpRegions[i].text=v;
+  if(i===agLpActive){ const t=document.getElementById('agLpText'); if(t && t.value!==v) t.value=v; }
+}
+function agLpSelect(i){
+  agLpSaveText(); agLpSaveStyle();
+  agLpActive=i; agLpLoadActive(); agLpRenderList(); agLpDraw();
+}
+function agLpLoadActive(){
+  const r=agLpRegions[agLpActive];
+  const set=(id,v)=>{const e=document.getElementById(id); if(e) e.value=v;};
+  set('agLpText',r?(r.text||''):'');
+  set('agLpSize',r?Math.round((r.size_ratio||0.07)*100):7);
+  set('agLpColor',r?(r.color||'#FFFFFF'):'#FFFFFF');
+  set('agLpAnchor',r?(r.anchor||'center'):'center');
+  set('agLpOpacity',r?Math.round((r.opacity||1)*100):100);
+  set('agLpStroke',r?((r.stroke&&r.stroke.width)||0):2);
+  set('agLpStrokeColor',r?((r.stroke&&r.stroke.color)||'#000000'):'#000000');
+  set('agLpShadow',r?((r.shadow&&r.shadow.width)||0):0);
+  set('agLpShadowColor',r?((r.shadow&&r.shadow.color)||'#000000'):'#000000');
+  set('agLpPosX',r?Math.round(((r.pos&&r.pos.x!=null)?r.pos.x:0.5)*100):50);
+  set('agLpPosY',r?Math.round(((r.pos&&r.pos.y!=null)?r.pos.y:0.5)*100):50);
+  set('agLpMaxW',r?Math.round((r.max_width_ratio||0.86)*100):86);
+  set('agLpLineSpacing',r?(r.line_spacing||1.2):1.2);
+  const bold=document.getElementById('agLpBold'); if(bold) bold.checked=!!(r&&r.bold);
+  // 字体下拉：用已有 FONTS
+  const fs=document.getElementById('agLpFont');
+  if(fs){
+    const fonts=(typeof FONTS!=='undefined'&&FONTS)?FONTS:[];
+    const cur=r?(r.font||''):'';
+    fs.innerHTML='<option value="">默认字体</option>'+fonts.map(f=>
+      `<option value="${escapeHtml(f.name)}">${escapeHtml(f.label||f.name)}</option>`).join('');
+    fs.value=cur;
+  }
+}
+function agLpSaveText(){
+  const r=agLpRegions[agLpActive]; if(!r) return;
+  r.text=(document.getElementById('agLpText')||{}).value||'';
+  // 同步列表内联输入框，但不重绘列表（避免输入时丢焦点）
+  const items=document.querySelectorAll('#agLpRegionList .lg-inline-text');
+  if(items[agLpActive] && items[agLpActive].value!==r.text) items[agLpActive].value=r.text;
+}
+function agLpSaveStyle(){
+  const r=agLpRegions[agLpActive]; if(!r) return;
+  const num=(id,d)=>parseFloat((document.getElementById(id)||{}).value||d);
+  r.size_ratio=Math.max(0.02,Math.min(0.2,num('agLpSize',7)/100));
+  r.color=(document.getElementById('agLpColor')||{}).value||'#FFFFFF';
+  r.anchor=(document.getElementById('agLpAnchor')||{}).value||'center';
+  r.font=(document.getElementById('agLpFont')||{}).value||'';
+  r.opacity=Math.max(0.1,Math.min(1,num('agLpOpacity',100)/100));
+  const sw=parseInt(num('agLpStroke',2),10)||0;
+  r.stroke=sw<=0?{width:0}:{width:sw,color:(document.getElementById('agLpStrokeColor')||{}).value||'#000000'};
+  const shw=parseInt(num('agLpShadow',0),10)||0;
+  r.shadow=shw<=0?{width:0}:{width:shw,color:(document.getElementById('agLpShadowColor')||{}).value||'#000000',blur:Math.max(1,Math.round(shw*1.5))};
+  r.bold=!!((document.getElementById('agLpBold')||{}).checked);
+  r.weight=r.bold?700:400;
+  r.pos={x:Math.max(0,Math.min(1,num('agLpPosX',50)/100)),y:Math.max(0,Math.min(1,num('agLpPosY',50)/100))};
+  r.max_width_ratio=Math.max(0.15,Math.min(0.95,num('agLpMaxW',86)/100));
+  r.line_spacing=Math.max(0.8,Math.min(2.5,num('agLpLineSpacing',1.2)));
+  agLpDraw();
+}
+function agLpUndo(){ agLpRegions.pop(); agLpActive=Math.min(agLpActive,agLpRegions.length-1); agLpRenderList(); agLpDraw(); agLpLoadActive(); }
+function agLpDelete(){
+  if(agLpActive<0){ toast('请先选中区域','warning'); return; }
+  agLpRegions.splice(agLpActive,1); agLpActive=Math.min(agLpActive,agLpRegions.length-1);
+  agLpRenderList(); agLpDraw(); agLpLoadActive();
+}
+function agLpClear(){ agLpRegions=[]; agLpActive=-1; agLpRenderList(); agLpDraw(); agLpLoadActive(); }
+function agLpApply(){
+  if(!agLpRegions.length){ toast('请先在参考图上框选至少一处文字区域','warning'); return; }
+  agLpSaveText(); agLpSaveStyle();
+  const aspect=(agEl('ag_aspect')||{}).value||'auto';
+  agLpApplied={name:'参考图布局',spec:(aspect!=='auto'?aspect:'1:1'),
+    regions:agLpRegions.map(r=>Object.assign({},r))};
+  const cur=(agLpSources||[])[agLpTargetIdx];
+  agLpTargetLabel=cur?cur.label:'';   // 仅前端本地记录，不进提交数据，后端零改动
+  closeAgLayoutPicker();
+  const sel=agEl('ag_layout_id'); if(sel) sel.value='';   // 临时布局优先，清掉模板选择避免歧义
+  const hint=document.getElementById('agLayoutState');
+  if(hint) hint.innerHTML='<b style="color:#c47f00">已设置参考图布局（'+agLpRegions.length+' 处）</b>'
+    +(cur?(' · 基准 '+esc(cur.label)):'')+'，出图后按框选位置精准叠字。';
+  toast('布局已应用','ok');
+}
+function onAgLayoutChange(){
+  const v=(agEl('ag_layout_id')||{}).value||'';
+  const hint=document.getElementById('agLayoutState');
+  if(v){
+    agLpApplied=null; agLpRegions=[];
+    if(hint) hint.innerHTML='<b style="color:#c47f00">已选择布局模板</b>，出图后按模板各区域位置叠字。';
+  }else if(hint){ hint.innerHTML=''; }
+}
+
+async function startAiImageTask(){
+  if(isGuest()){ toast('请先登录','warning'); return; }
+  if(typeof needAiFeature==='function' && !needAiFeature('image_gen','AI 生图')) return;
+  const modelId=(agEl('ag_model')||{}).value||'';
+  if(!modelId){ toast('请先选择生图模型','warning'); return; }
+  const prompt=(agEl('ag_prompt')||{}).value.trim()||'';
+  if(!prompt){ toast('请填写画面描述（提示词）','warning'); return; }
+  // @图N 引用校验：编号超出已添加张数时提醒（不阻断，模型仍会按描述尽力理解）
+  const refTotal = agRefs.length + ((spaceSel.aigen||[]).length);
+  const mentionRe = /[@＠]\s*(?:第\s*)?(?:图片|图|image|img|ref)?\s*[_\-]?\s*(\d{1,2})(?!\d)/gi;
+  const overRefs=[]; let mm;
+  while((mm = mentionRe.exec(prompt)) !== null){
+    const n=parseInt(mm[1],10);
+    if(n>refTotal && overRefs.indexOf(n)<0) overRefs.push(n);
+  }
+  if(overRefs.length){
+    toast(refTotal===0
+      ? '提示词引用了 @图'+overRefs.join('、@图')+'，但还没有添加参考图，引用不会生效'
+      : '提示词引用了 @图'+overRefs.join('、@图')+'，但当前只有 '+refTotal+' 张参考图，超出部分不会生效','warning');
+  }
+  const config={
+    prompt, model_id:modelId,
+    caption:(agEl('ag_caption')||{}).value.trim()||'',   // v6.5：文案只取自第④步独立文本框，不再从提示词识别
+    resolution:(agEl('ag_res')||{}).value||'1K',
+    aspect:(agEl('ag_aspect')||{}).value||'auto',
+    bg:(agEl('ag_bg')||{}).value||'auto',
+    style:(agEl('ag_style')||{}).value||'auto',
+    count:parseInt((agEl('ag_count')||{}).value||'1',10),
+    originality:parseInt((agEl('ag_originality')||{}).value||'70',10),
+    font: {font:(agEl('ag_font')||{}).value||''},
+    layout_id:(agEl('ag_layout_id')||{}).value||'',
+    layout_ref:agLpApplied||null
+  };
+  const btn=agEl('agSubmitBtn'); const old=btn?btn.textContent:'';
+  if(btn){ btn.disabled=true; btn.textContent='提交中…'; }
+  try{
+    const fd=new FormData();
+    agRefs.forEach(f=>fd.append('files',f,f.name));
+    if((spaceSel.aigen||[]).length) fd.append('server_paths',JSON.stringify(spaceSel.aigen.map(x=>x.rel)));
+    fd.append('config',JSON.stringify(config));
+    const r=await fetch('/api/tasks/ai-image',{method:'POST',body:fd});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok || j.ok===false){ toast('生图提交失败：'+((j.error)||'未知'),'error'); return; }
+    aigenWatch.add(j.task_id);
+    handledDone.add(j.task_id);   // 避免 onTaskDone 再弹一次普通「任务完成」提示
+    toast('生图任务已提交，请在任务卡片查看进度','ok');
+    await pollTasks();
+  }catch(e){ toast('生图提交失败：'+(e.message||e),'error'); }
+  finally{ if(btn){ btn.disabled=false; btn.textContent=old; } }
+}
+
 // TTSMaker 角色：中文优先分组（官方共 530 个，中文 71 个）
 function voiceOptions(vs, placeholder){
   const isZh = v => String(v.language||'').toLowerCase().startsWith('zh');
@@ -8222,7 +9096,8 @@ function renderModelList(cid, list, isAdmin, readOnly){
   }).join('');
 }
 function renderFeatures(f, timeout){
-  [['image_text','ai_f_img'],['video_script','ai_f_script'],['video_tts','ai_f_tts']].forEach(([k,id])=>{
+  [['image_text','ai_f_img'],['video_script','ai_f_script'],['video_tts','ai_f_tts'],
+   ['image_gen','ai_f_aigen']].forEach(([k,id])=>{
     const el = document.getElementById(id); if(el) el.checked = f[k] !== false;
   });
   const to = document.getElementById('ai_timeout');
@@ -8540,7 +9415,8 @@ async function saveFeatures(){
   const features = {
     image_text:document.getElementById('ai_f_img').checked,
     video_script:document.getElementById('ai_f_script').checked,
-    video_tts:document.getElementById('ai_f_tts').checked };
+    video_tts:document.getElementById('ai_f_tts').checked,
+    image_gen:(document.getElementById('ai_f_aigen')||{checked:true}).checked };
   const toEl=document.getElementById('ai_timeout');
   const timeout = toEl ? Math.max(15, Math.min(600, parseInt(toEl.value,10)||120)) : null;
   try{
@@ -8562,7 +9438,7 @@ function aiFeatOn(k){
 }
 function applyAiFeatureGate(){
   [['tx_aiBtn','image_text'],['mat_topic_btn','video_script'],['mat_script_btn','video_script'],
-   ['mat_voice_btn','video_tts']].forEach(([id,k])=>{
+   ['mat_voice_btn','video_tts'],['agSubmitBtn','image_gen']].forEach(([id,k])=>{
     const el = document.getElementById(id);
     if(!el) return;
     el.disabled = !aiFeatOn(k);
@@ -9197,6 +10073,57 @@ function closeSpacePicker(){ document.getElementById('spPickMask').style.display
           <button class="btn-ghost btn-sm" type="button" id="wmPickColorBtn" onclick="wmToggleEyedropper()">💧 吸取背景色</button>
         </div>
         <div class="hint" id="wmEyeHint" style="margin-top:5px;color:var(--muted)">「吸取背景色」开启后，点击图片上水印旁边的干净区域即可自动填入遮盖色（配合「选色融合」算法使用）。</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- AI 生图：按参考图框选文字布局 -->
+<div class="modal-mask" id="agLayoutMask" style="display:none">
+  <div class="modal wm-pick-modal">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <b style="font-size:calc(15px * var(--fs))">⊞ 参考图文字布局框选</b>
+      <button class="btn-ghost btn-xs" type="button" onclick="closeAgLayoutPicker()">关闭</button>
+    </div>
+    <div class="hint" style="margin-top:5px">在下方参考图上拖拽画框，可框多处文字位置。每框对应一处文案：设好文案与样式后，AI 出图会按相同相对位置精准叠字（1:1 复刻）。<b>添加了多张参考图时，可在右侧上方选择以哪张作为「版式基准图」；框的位置是相对比例，切换基准图后仍保持不变。</b></div>
+    <div class="ag-pick-body">
+      <div class="ag-pick-side">
+        <div class="lg-pick-tip">区域列表：可逐处直接输入文案、勾选启停；点击条目后在下方设置该处完整样式</div>
+        <div id="agLpRegionList"></div>
+        <div class="ag-form" style="margin-top:8px">
+          <div class="full"><label>当前区域文案（长文案可在此编辑）</label>
+            <input type="text" id="agLpText" placeholder="如：木纹砖 · 让家更有温度" oninput="agLpSaveText()"></div>
+          <div><label>字号 %</label><input type="number" id="agLpSize" min="2" max="20" value="7" oninput="agLpSaveStyle()"></div>
+          <div><label>行距</label><input type="number" id="agLpLineSpacing" min="0.8" max="2.5" step="0.1" value="1.2" oninput="agLpSaveStyle()"></div>
+          <div><label>颜色</label><input type="color" id="agLpColor" value="#FFFFFF" oninput="agLpSaveStyle()"></div>
+          <div><label>透明度 %</label><input type="number" id="agLpOpacity" min="10" max="100" value="100" oninput="agLpSaveStyle()"></div>
+          <div><label>对齐</label><select id="agLpAnchor" onchange="agLpSaveStyle()">
+            <option value="center">居中</option><option value="left">左对齐</option><option value="right">右对齐</option>
+          </select></div>
+          <div class="chk"><input type="checkbox" id="agLpBold" onchange="agLpSaveStyle()" style="width:auto"><span>加粗字形</span></div>
+          <div class="full"><label>字体</label><select id="agLpFont" onchange="agLpSaveStyle()"><option value="">默认字体</option></select></div>
+          <div><label>描边宽度 px</label><input type="number" id="agLpStroke" min="0" max="20" value="2" oninput="agLpSaveStyle()"></div>
+          <div><label>描边颜色</label><input type="color" id="agLpStrokeColor" value="#000000" oninput="agLpSaveStyle()"></div>
+          <div><label>阴影宽度 px</label><input type="number" id="agLpShadow" min="0" max="20" value="0" oninput="agLpSaveStyle()"></div>
+          <div><label>阴影颜色</label><input type="color" id="agLpShadowColor" value="#000000" oninput="agLpSaveStyle()"></div>
+          <div><label>位置 X %</label><input type="number" id="agLpPosX" min="0" max="100" value="50" oninput="agLpSaveStyle()"></div>
+          <div><label>位置 Y %</label><input type="number" id="agLpPosY" min="0" max="100" value="50" oninput="agLpSaveStyle()"></div>
+          <div class="full"><label>文字最大宽度 %（框选后可微调）</label>
+            <input type="number" id="agLpMaxW" min="15" max="95" value="86" oninput="agLpSaveStyle()"></div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn-ghost btn-sm" type="button" onclick="agLpUndo()">撤销当前框</button>
+          <button class="btn-ghost btn-sm" type="button" onclick="agLpDelete()">删除选中区域</button>
+        </div>
+      </div>
+      <div>
+        <div id="agLpTargetBar" style="display:none"></div>
+        <div class="lg-pv-wrap" id="agLpWrap"><img id="agLpImg" alt="参考图"><div class="lg-pv-draft" id="agLpDraft" style="display:none"></div></div>
+        <div class="hint" id="agLpHint" style="margin-top:6px">尚未框选区域</div>
+        <div class="row" style="margin-top:8px">
+          <button class="btn-primary btn-sm" type="button" onclick="agLpApply()">✓ 使用这个布局</button>
+          <button class="btn-ghost btn-sm" type="button" onclick="agLpClear()">清空重框</button>
+        </div>
       </div>
     </div>
   </div>

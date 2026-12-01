@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import io
 import json
 import os
@@ -41,6 +42,8 @@ from .services import space as space_svc
 from .services import material as mat_svc
 from .services import presets as preset_svc
 from .services import retry_store as retry_svc
+from .services import image_gen as image_gen_svc
+from .api.ai import ai_service as ai_svc
 from .services.taskmgr import TaskManager
 
 BASE = Path(__file__).resolve().parent.parent
@@ -786,6 +789,14 @@ async def retry_task_api(tid: str, request: Request):
         asyncio.create_task(_run_reburn_job(tid))
         return {"ok": True, "status": "pending", "task_id": tid, "kind": kind,
                 "op": "reburn"}
+    # AI 生图失败的重试：沿用原提示词/模型/参考图重新生图，不能走图片处理循环
+    if job.get("op") == "aigen":
+        job["outputs"] = []
+        mgr.progress(tid, status="pending", stage="AI 生图排队中", percent=0,
+                     log="", started_at=None, outputs=[])
+        asyncio.create_task(_run_aigen_job(tid))
+        return {"ok": True, "status": "pending", "task_id": tid, "kind": kind,
+                "op": "aigen"}
     if kind == "video":
         # 视频合成是原子操作：整段重跑，清掉上次的产物清单与进度
         job["outputs"] = []
@@ -1237,9 +1248,18 @@ async def preview_text_template(
     else:
         base_img = None
     if base_img is None:
-        w, h = (1080, 1920) if style_obj["spec"] == "9:16" else (1920, 1080)
-        base_img = _make_placeholder(w, h)
-    out = image_svc.render_text_on_image(base_img, style_obj, text or "光影工坊")
+        from .services.templates import VALID_SPECS, _REF_HEIGHT
+        ref = _REF_HEIGHT.get(style_obj["spec"], 1280)
+        ratio = {"9:16": (9, 16), "16:9": (16, 9), "1:1": (1, 1), "3:4": (3, 4),
+                 "4:3": (4, 3), "2:3": (2, 3), "3:2": (3, 2), "21:9": (21, 9)}
+        rx, ry = ratio.get(style_obj["spec"], (9, 16))
+        base_img = _make_placeholder(int(ref * rx / max(rx, ry)), int(ref * ry / max(rx, ry)))
+    if style_obj.get("regions"):
+        # 多区域：每处用预设文案，空文案区域用统一预览文案占位，方便观察布局
+        overrides = {r["id"]: (r.get("text") or text or "文字") for r in style_obj["regions"]}
+        out = image_svc.render_layout_on_image(base_img, style_obj["regions"], overrides)
+    else:
+        out = image_svc.render_text_on_image(base_img, style_obj, text or "光影工坊")
     buf = io.BytesIO()
     out.save(buf, format="PNG")
     return Response(content=buf.getvalue(), media_type="image/png")
@@ -1589,6 +1609,242 @@ async def create_image_task(request: Request,
     return {"task_id": tid, "total": len(items), "out_dir": str(target)}
 
 
+# ------------------------------ AI 生图（图片处理） ------------------------------
+
+@app.get("/api/ai-gen/caps")
+async def ai_gen_caps(request: Request, model_id: str = ""):
+    """查询某生图模型的能力矩阵，前端据此灰掉不支持的分辨率/比例/透明/参考图等。"""
+    user = cu(request)
+    m = None
+    for x in ai_svc.list_for_user(user, "image"):
+        if x.get("id") == model_id:
+            m = x
+            break
+    if not m:
+        return {"ok": False, "error": "模型不存在或不支持生图，请先在「AI 大模型」添加图片模型"}
+    return {"ok": True, "cap": image_gen_svc.capability_payload(
+        m.get("provider"), m.get("model"), m.get("base_url"))}
+
+
+@app.post("/api/tasks/ai-image")
+async def create_ai_image_task(request: Request,
+                               files: Optional[list[UploadFile]] = File(default=None),
+                               out_dir: str = Form(""),
+                               config: str = Form(""),
+                               server_paths: str = Form("")):
+    """提交 AI 生图任务：提交即返回，后台走全局并发闸门，成品落「我的空间」输出目录。"""
+    user = cu(request)
+    uid = user["id"]
+    # AI 功能总开关（管理员可关）
+    cfg_all = load_config(uid)
+    if not (cfg_all.get("ai", {}).get("features", {}) or {}).get("image_gen", True):
+        return {"ok": False, "error": "管理员已关闭「AI 生图」功能"}
+    if not is_local_client(request) and files:
+        raise HTTPException(status_code=400,
+                            detail="在线用户请先把参考图上传到「我的空间」，再用「从空间添加」取用")
+    try:
+        sub = json.loads(config or "{}")
+    except Exception:
+        sub = {}
+    if not isinstance(sub, dict):
+        sub = {}
+    prompt = str(sub.get("prompt") or "").strip()
+    model_id = str(sub.get("model_id") or "")
+    if not prompt:
+        return {"ok": False, "error": "提示词不能为空"}
+    # 【v6.5 用户定规，勿回退】文案不再从提示词里识别：
+    # 之前用 extract_caption() 正则从提示词提取「添加文案XX」，在「参考图框选
+    # 多位置布局」场景下会误把「按参考图中文案位置布局复刻」等画面描述当成
+    # 文案剥离、并注入到框选的第一个空位，导致排版乱。现在提示词原样透传给
+    # 模型（不做任何正则改写），文案只取前端第④步「添加文案」独立文本框。
+    # 若提示词里仍残留「添加文案…」，仅记一条提示，不改写、也不叠字。
+    sub["prompt"] = prompt
+    sub["caption"] = str(sub.get("caption") or "").strip()
+    if "添加文案" in prompt:
+        sub["caption_prompt_hint"] = True
+    # 文字布局：优先临时布局（layout_ref，来自参考图框选），其次模板中心的布局模板。
+    # 两者都规范化后写入任务参数；无布局时走自动叠字回退。
+    layout = None
+    layout_name = ""
+    layout_ref = sub.get("layout_ref")
+    if isinstance(layout_ref, dict) and layout_ref.get("regions"):
+        from .services.templates import normalize_regions
+        base = {k: v for k, v in layout_ref.items() if k != "regions"}
+        regions = normalize_regions(layout_ref.get("regions"), base)
+        if regions:
+            layout = {"regions": regions, "spec": base.get("spec") or "1:1"}
+            layout_name = str(layout_ref.get("name") or "参考图布局")
+    if layout is None:
+        lid = str(sub.get("layout_id") or "")
+        if lid:
+            lt = tpl_svc.get_template(lid)
+            # 只加载自己创建的 + 别人显式共享的模板，与列表接口同一套可见性规则
+            if lt and not policy.template_visible(lt, user):
+                lt = None
+            if lt and (lt.get("style") or {}).get("regions"):
+                from .services.templates import normalize_regions
+                st = lt["style"]
+                regions = normalize_regions(st["regions"], st)
+                if regions:
+                    layout = {"regions": regions, "spec": st.get("spec") or "1:1"}
+                    layout_name = lt.get("name", "")
+    if layout:
+        sub["layout"] = layout
+    sub.pop("layout_ref", None)   # 原始临时配置不入库，规范后的 layout 才是真值
+    # 参考图：本地上传或空间来源，统一转 base64
+    refs: list[str] = []
+    for f in (files or []):
+        refs.append(base64.b64encode(await f.read()).decode("ascii"))
+    for name, data in _space_files(uid, server_paths, ["image"]):
+        refs.append(base64.b64encode(data).decode("ascii"))
+    sub["refs"] = refs
+
+    # 解析模型密钥与端点（沿用 AI 网关的可见性/密钥规则；不可用直接返回明确错误）
+    try:
+        m, api_key, _be = ai_svc.resolve(user, model_id, "image")
+    except Exception as e:
+        msg = getattr(e, "message", str(e))
+        return {"ok": False, "error": msg}
+    provider = m.get("provider") or ""
+    model = m.get("model") or ""
+    base_url = m.get("base_url") or ""
+    timeout = int((cfg_all.get("ai", {}).get("timeout")) or 120)
+
+    tid = uuid.uuid4().hex[:8]
+    base = resolve_base("image", user, out_dir)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    target = base / uid / f"{ts}_{tid}"
+    target.mkdir(parents=True, exist_ok=True)
+    count = max(1, min(int(sub.get("count") or 1), 9))
+    mgr.register(tid, kind="image", total=count, out_dir=str(target), owner_id=uid)
+    mgr.tasks[tid]["label"] = ("AI 生图 · " + (layout_name + " · " if layout_name else "")
+                               + prompt[:18] + ("…" if len(prompt) > 18 else ""))
+    mgr.tasks[tid]["model_name"] = m.get("name", "")
+    asyncio.create_task(run_ai_image_task(tid, uid, provider, model, base_url,
+                                          api_key, sub, str(target), timeout))
+    return {"ok": True, "task_id": tid, "total": count, "out_dir": str(target)}
+
+
+async def run_ai_image_task(tid, uid, provider, model, base_url, api_key,
+                            params, out_dir, timeout):
+    """后台执行生图：保存上下文到 jobs 供重试，走全局并发闸门。"""
+    mgr.jobs[tid] = {"op": "aigen", "provider": provider, "model": model,
+                     "base_url": base_url, "api_key": api_key, "params": params,
+                     "out_dir": out_dir, "timeout": timeout,
+                     "outputs": [], "owner_id": uid}
+    await _run_aigen_job(tid)
+
+
+def _aigen_progress_cb(tid):
+    def _cb(stage, percent):
+        mgr.progress(tid, stage=stage, percent=int(percent))
+    return _cb
+
+
+async def _run_aigen_job(tid):
+    granted = await mgr.semaphore.acquire(
+        tid=tid, seq=(mgr.tasks.get(tid) or {}).get("seq"),
+        on_wait=lambda: mgr.progress(tid, stage="排队中"))
+    if not granted:
+        return
+    try:
+        if mgr.is_cancelled(tid) or tid not in mgr.tasks:
+            return
+        job = mgr.jobs.get(tid)
+        if not job:
+            mgr.progress(tid, status="failed", stage="任务上下文丢失，请重试")
+            return
+        await _aigen_generate(tid, job)
+    except Exception as e:
+        # 错误信息可能包含服务商 message + request_id + 参考图规格 + 业务码对照，
+        # 400 字会把后半段（尤其 request_id）截掉，排查时看不到关键线索。
+        mgr.progress(tid, status="failed", stage="生图失败", log=str(e)[:900])
+    finally:
+        await mgr.semaphore.release()
+        t = mgr.tasks.get(tid)
+        if not t or t.get("status") in ("done", "cancelled") or tid not in mgr.tasks:
+            mgr.jobs.pop(tid, None)
+        _prune_failed_jobs()
+
+
+async def _aigen_generate(tid, job):
+    params = dict(job.get("params") or {})
+    out_dir = job["out_dir"]
+    mgr.progress(tid, status="running", stage="生成中", percent=5)
+    imgs, notes, cap = await asyncio.get_event_loop().run_in_executor(
+        None,
+        lambda: image_gen_svc.generate(
+            job["provider"], job["model"], job["api_key"], job["base_url"],
+            params, job.get("timeout") or 120, progress_cb=_aigen_progress_cb(tid)))
+    # 文案叠加：文案来自第④步「添加文案」独立文本框（v6.5 起不再从提示词识别）。
+    # 有文字布局（模板或参考图框选）时按多区域精确叠字，多段用 | 按区域顺序对位；
+    # 否则回退到默认位置自动叠字。font 为空用应用默认字体。
+    caption = str(params.get("caption") or "").strip()
+    font_name = str((params.get("font") or {}).get("font") or "").strip()
+    layout = params.get("layout") or {}
+    regions = layout.get("regions") or []
+    # 文本框文案 → 布局的两种用法，按「是否写了多位置分隔符」分流：
+    #   单段（无 | ｜ Tab）：旧行为，只注入第一处「预设文案为空」的区域，
+    #     不覆盖模板已写死的文案，保证老任务零回归；
+    #   多段（A|B|C）：按布局区域列表顺序逐位注入，第 i 段 → 第 i 处；
+    #     空段沿用模板预设、段数不足其余沿用预设、多余段忽略并提示。
+    layout_overrides, layout_inject_note = ({}, "")
+    if regions and caption:
+        if image_svc.has_region_separator(caption):
+            layout_overrides, layout_inject_note = image_svc.build_region_overrides(
+                regions, caption, only_empty=False)
+        else:
+            layout_overrides, layout_inject_note = image_svc.build_region_overrides(
+                regions, caption, only_empty=True)
+    saved = []
+    for i, raw in enumerate(imgs):
+        if tid not in mgr.tasks:
+            return
+        if mgr.is_cancelled(tid):
+            mgr.progress(tid, status="cancelled", stage="已取消",
+                         outputs=list(job["outputs"]))
+            return
+        try:
+            im = Image.open(io.BytesIO(raw))
+            if regions:
+                im = image_svc.render_layout_on_image(im, regions, layout_overrides)
+            elif caption:
+                # 没选布局时没有「多个位置」可对齐：把文本框里的 A|B|C 展平为
+                # 多行文字叠在默认位置，绝不能把 | 竖线原样画到成品图上。
+                im = image_svc.render_text_on_image(
+                    im, image_svc.auto_caption_style(im, font_name),
+                    image_svc.flatten_region_content(caption))
+            ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
+            name = f"AI生图_{ts}_{i + 1}.png"
+            path = os.path.join(out_dir, name)
+            im.convert("RGBA").save(path, "PNG")
+            job["outputs"].append(name)
+            saved.append(name)
+        except Exception as e:
+            mgr.progress(tid, log=f"第 {i + 1} 张保存失败：{str(e)[:120]}")
+        mgr.progress(tid, processed=len(job["outputs"]),
+                     percent=int((i + 1) / max(1, len(imgs)) * 100),
+                     stage=f"保存成品 {i + 1}/{len(imgs)}",
+                     outputs=list(job["outputs"]))
+    if not saved:
+        mgr.progress(tid, status="failed", stage="没有生成可用图片", log=str(notes)[:300])
+        return
+    if regions:
+        notes.append("已按文字布局在 %d 处位置叠加文案" % len(regions))
+        if layout_inject_note:
+            notes.append(layout_inject_note)
+    elif caption:
+        notes.append("已用%s字体叠加文案（来自「添加文案」文本框）" % (font_name or "默认"))
+    if params.get("caption_prompt_hint"):
+        notes.append("检测到提示词里写了「添加文案…」：新规矩不从提示词取文案，"
+                     "请改在第④步「添加文案」文本框填写（提示词本身未改写）")
+    extra = ("；".join(notes)) if notes else ""
+    mgr.progress(tid, status="done", percent=100,
+                 stage="完成" + ("（部分参数已按模型能力调整）" if notes else ""),
+                 outputs=list(job["outputs"]),
+                 log=("参数提示：" + extra) if extra else "")
+
+
 @app.post("/api/tasks/video")
 async def create_video_task(request: Request,
                             files: Optional[list[UploadFile]] = File(default=None),
@@ -1756,6 +2012,10 @@ def _resolve_text_template(cfg):
     for k in ("color", "opacity", "anchor"):
         if tc.get(k) is not None:
             style[k] = tc[k]
+    # 多区域：显式规范化并透传 regions（本函数不走 normalize_style，漏掉会静默失效）
+    if style.get("regions"):
+        from .services.templates import normalize_regions
+        style["regions"] = normalize_regions(style["regions"], style)
     tc["style"] = style
     tc["template_name"] = t.get("name", tid)
 

@@ -451,6 +451,8 @@ def generate_covers(uid: str, template_id: str) -> list:
     if not tpl:
         raise MaterialError("请选择封面模板（可在「图片处理 → 图片加文字」中创建）")
     style = tpl_svc.normalize_style(tpl.get("style") or {})
+    # 多区域布局模板：脚本的封面文案按 | 分段注入各区域；单区域老模板保持原行为
+    regions = style.get("regions") or []
     # 只取「有封面文案 且 已生成配音」的脚本（保持脚本/配音/标题/封面一一对应）
     scripts = [s for s in list_scripts(uid)
                if (s.get("cover_copy") or "").strip()
@@ -470,7 +472,12 @@ def generate_covers(uid: str, template_id: str) -> list:
         src = srcs[i % len(srcs)]
         img = Image.open(mat_root(uid) / COVER_SRC_SUBDIR / src["file"])
         img = img.convert("RGB")
-        img = image_svc.render_text_on_image(img, style, s["cover_copy"])
+        copy = str(s.get("cover_copy") or "")
+        if regions:
+            overrides, _ = image_svc.build_region_overrides(regions, copy)
+            img = image_svc.render_layout_on_image(img, regions, overrides)
+        else:
+            img = image_svc.render_text_on_image(img, style, copy)
         fname = f"cover_{i + 1:02d}_{s['id']}.jpg"
         img.save(out_dir / fname, format="JPEG", quality=92)
         outs.append({"id": _id("cv"), "file": fname, "copy": s["cover_copy"],

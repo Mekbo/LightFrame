@@ -1,5 +1,6 @@
 import io
 import os
+import re
 from pathlib import Path
 
 from PIL import Image, ImageFilter, ImageDraw, ImageFont
@@ -445,6 +446,145 @@ def render_text_layer(w: int, h: int, style: dict, content: str):
     return Image.alpha_composite(out, main_layer)
 
 
+def render_layout_on_image(img, regions, overrides: dict = None):
+    """按多区域布局在图片上叠字，所有区域共用同一套渲染逻辑。
+
+    regions: 已规范化的区域列表（每项自带 style + id/text + enabled）；
+    overrides: {region_id: 文案}，非空时覆盖预设文案——批量场景用每条素材的文案替换。
+    空文案区域跳过；无 regions 时原样返回，便于调用方无脑调用。
+    """
+    if not regions:
+        return img
+    out = img
+    overrides = overrides or {}
+    for region in regions:
+        if not isinstance(region, dict):
+            continue
+        if region.get("enabled") is False:
+            continue
+        rid = str(region.get("id") or "")
+        text = overrides.get(rid)
+        if text is None:
+            text = region.get("text") or ""
+        text = str(text).strip()
+        if not text:
+            continue
+        style = {k: v for k, v in region.items()
+                 if k not in ("id", "text", "enabled")}
+        out = render_text_on_image(out, style, text)
+    return out
+
+
+# ------------------------------ 多行文案 · 按区域注入协议 ------------------------------
+# 批处理时「每行 / 每条脚本」只有一条文案，但布局模板可能有多处文字区域。
+# 统一约定：用 | ｜ 或 Tab 把一条文案拆成多段，第 i 段注入第 i 个区域。
+_REGION_SEP_RE = re.compile(r"\s*[|｜]\s*|\t")
+
+
+def split_region_content(content: str) -> list:
+    """把一条文案按区域分隔符拆段；空段保留占位（表示该区域沿用模板预设文案）。"""
+    if not content:
+        return []
+    parts = _REGION_SEP_RE.split(str(content).replace("\r", ""))
+    return [p.strip() for p in parts]
+
+
+def has_region_separator(content: str) -> bool:
+    """文案里是否写了多位置分隔符（| ｜ Tab）。
+
+    AI 生图用它区分两种意图：单段文案沿用「只补第一个空白位置」的旧行为；
+    写了分隔符则按区域顺序逐位注入。
+    """
+    return bool(_REGION_SEP_RE.search(str(content or "").replace("\r", "")))
+
+
+def flatten_region_content(content: str) -> str:
+    """没有布局时把多段文案展平成多行文本，避免把 | 竖线画到图上。
+
+    空段跳过（不产生空行），全部为空时回退原文。render_text_on_image
+    的 _wrap_text 保留显式换行，所以每段会各占一行。
+    """
+    segs = [s for s in split_region_content(content) if s]
+    return "\n".join(segs) if segs else str(content or "").strip()
+
+
+def build_region_overrides(regions, content: str, only_empty: bool = False) -> tuple:
+    """把一条文案注入多区域布局，返回 (overrides, note)。
+
+    规则（regions 为空时返回空字典，调用方回落旧的单区域路径，老模板零影响）：
+      - 用 | / ｜ / Tab 把 content 拆成段；
+      - only_empty=False（批量加文案 / 封面批量）：第 i 段覆盖第 i 个「启用」区域，
+        空段不覆盖（沿用模板预设文案）；段数不足时其余区域沿用预设文案；
+        多余段忽略并在 note 里说明；
+      - only_empty=True（AI 生图提示词文案兜底）：只把整条 content 注入第一个
+        「预设文案为空」的启用区域，不覆盖模板里已写死的文案。
+    """
+    regs = [r for r in (regions or [])
+            if isinstance(r, dict) and r.get("enabled") is not False]
+    if not regs:
+        return {}, ""
+    overrides = {}
+    note = ""
+    if only_empty:
+        txt = str(content or "").strip()
+        if txt:
+            for r in regs:
+                if not str(r.get("text") or "").strip():
+                    rid = str(r.get("id") or "")
+                    if rid:
+                        overrides[rid] = txt
+                        note = "已把提示词文案注入 1 处空白区域"
+                    break
+        return overrides, note
+    segs = split_region_content(content)
+    for i, r in enumerate(regs):
+        if i >= len(segs):
+            break
+        if segs[i]:
+            rid = str(r.get("id") or "")
+            if rid:
+                overrides[rid] = segs[i]
+    if overrides:
+        note = "已按区域顺序注入 %d 处文案" % len(overrides)
+    # 只统计「超出区域数的非空段」：A||C 里的空段是「沿用预设」占位，不算多余
+    extra = sum(1 for s in segs[len(regs):] if s)
+    if extra > 0:
+        note += ("；" if note else "") + "多余 %d 段已忽略（布局仅 %d 处）" % (extra, len(regs))
+    return overrides, note
+
+
+# ------------------------------ 自动文案样式 ------------------------------
+
+def auto_caption_style(img, font_name: str = "") -> dict:
+    """AI 生图文案的自动样式：按文字所在底部区域亮度选黑字/白字+反色描边。
+
+    font_name 为空时不指定字体，get_font()/resolve_path() 会自动回退到应用默认字体；
+    只有用户在参数里主动选了字体，才传入具体名称使用指定字体。
+    """
+    W, H = img.size
+    base = img.convert("RGB")
+    region = base.crop((int(W * 0.08), int(H * 0.72), int(W * 0.92), min(H, int(H * 0.94))))
+    region.thumbnail((64, 64))
+    px = list(region.getdata())
+    lum = (sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b in px) / len(px)) if px else 0.0
+    light = lum >= 128
+    color = "#151515" if light else "#FFFFFF"
+    stroke_color = "#FFFFFF" if light else "#111111"
+    return {
+        "font": font_name or "",
+        "color": color,
+        "size_ratio": 0.062,
+        "stroke": {"width": 1, "color": stroke_color},
+        "stroke_ratio": 0.0032,
+        "shadow": {"width": 1, "color": "#000000"} if not light else {"width": 0},
+        "shadow_ratio": 0.002,
+        "anchor": "center",
+        "pos": {"x": 0.5, "y": 0.85},
+        "max_width_ratio": 0.88,
+        "line_spacing": 1.2,
+    }
+
+
 def render_text_on_image(img, style: dict, content: str):
     """按模板样式在图片上加文字：所有尺寸均相对图片，确保同规格不同尺寸效果一致。"""
     if not content:
@@ -562,7 +702,13 @@ def process_image(data: bytes, filename: str, cfg: dict, out_dir: str, text_over
         style = tc.get("style") or _legacy_style(tc)
         # text_override 优先（多行循环时逐图单独传），否则用配置里的 content
         content = text_override if text_override is not None else tc.get("content", "")
-        img = render_text_on_image(img, style, content)
+        regions = style.get("regions") or []
+        if regions:
+            # 多区域布局模板：每行文案按 | 分段注入各区域，未给段的区域沿用预设文案
+            overrides, _ = build_region_overrides(regions, content)
+            img = render_layout_on_image(img, regions, overrides)
+        else:
+            img = render_text_on_image(img, style, content)
 
     # 5) 保存（格式转换 + 大小约束）
     conv = img_cfg.get("convert", {})

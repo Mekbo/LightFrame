@@ -34,13 +34,14 @@ _BLOCK_RE = re.compile(r"\{\s*([A-Za-z0-9_\u4e00-\u9fa5]+)\s*\}")
 
 # 应用场景标签：模板中心是唯一数据源，各工作场景按 scopes 自动加载供点选。
 # 存量模板 scopes 为空 = 通用（所有场景都能选用），保证「自动加载」不漏模板。
-SCOPES = ("image_text", "topic", "script", "title", "cover")
+SCOPES = ("image_text", "topic", "script", "title", "cover", "image_gen")
 SCOPE_LABELS = {
     "image_text": "图片文案",
     "topic": "选题提示词",
     "script": "口播脚本",
     "title": "视频标题",
     "cover": "封面文案",
+    "image_gen": "AI 生图提示词",
 }
 
 
