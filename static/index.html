@@ -7237,6 +7237,7 @@ async function openCreator(tpl){
   // 多区域模板：恢复区域并切到 multi 模式
   lgRegions=(s.regions||[]).map(r=>Object.assign({},r));
   lgActive=lgRegions.length?0:-1;
+  lgFormReady=false;   // 表单此刻仍是顶层 style 值，未与区域同步，禁止 lgSaveActive 回写污染区域 1
   setLgMode(lgRegions.length?'multi':'single', true);
   lgEnsureBound();
   if(lgRegions.length) lgLoadActive();
@@ -7873,6 +7874,7 @@ let lgActive=-1;           // 当前选中的区域下标
 let lgDraft=null;          // 预览图拖拽草稿 {x,y,w,h}
 let lgStart=null;
 let lgBound=false;
+let lgFormReady=false;     // 表单是否已与 lgRegions[lgActive] 同步（未同步前禁止回写，防止污染区域数据）
 
 function setLgMode(mode, skipForm){
   lgMode=mode;
@@ -7888,8 +7890,10 @@ function setLgMode(mode, skipForm){
     if(!lgRegions.length) lgRegions=[newLgRegion()];
     lgActive=0;
     renderLgRegions();
-    if(!skipForm) lgLoadActive();
-    updatePreview();
+    if(!skipForm){
+      lgLoadActive();
+      updatePreview();   // skipForm（打开既有模板）时由 openCreator 在 lgLoadActive 之后统一刷新
+    }
   }else{
     if(!skipForm && lgRegions.length && typeof toast==='function')
       toast('已切回单区域：保存时不会保留 '+lgRegions.length+' 处布局，切回多区域可恢复','warning');
@@ -7927,7 +7931,7 @@ function lgSyncListText(){
   if(items[lgActive] && lgRegions[lgActive]) items[lgActive].value=lgRegions[lgActive].text||'';
 }
 function lgSaveExtra(){
-  if(lgMode!=='multi'||lgActive<0||!lgRegions[lgActive]) return;
+  if(lgMode!=='multi'||lgActive<0||!lgRegions[lgActive]||!lgFormReady) return;
   const mw=parseFloat((document.getElementById('lgMaxW')||{}).value||86)/100;
   const ls=parseFloat((document.getElementById('lgLineSpacing')||{}).value||1.2);
   lgRegions[lgActive].max_width_ratio=Math.max(0.15,Math.min(0.95,mw));
@@ -7957,7 +7961,7 @@ function addLgRegion(){
   toast('已添加区域，请在预览图上拖拽定位','ok');
 }
 function lgSaveActive(){
-  if(lgMode!=='multi'||lgActive<0||!lgRegions[lgActive]) return;
+  if(lgMode!=='multi'||lgActive<0||!lgRegions[lgActive]||!lgFormReady) return;
   const s=collectStyle();
   // 最大宽度 / 行距不在单区域表单里，多区域模式下单独收集
   const mw=document.getElementById('lgMaxW'), ls=document.getElementById('lgLineSpacing');
@@ -7971,6 +7975,7 @@ function lgSaveActive(){
 }
 function lgLoadActive(){
   const r=lgRegions[lgActive]; if(!r) return;
+  lgFormReady=false;   // 同步开始前先关闸，期间任何 updatePreview/collectFullStyle 都不得回写
   const set=(id,v)=>{ const el=document.getElementById(id); if(el) el.value=v; };
   set('tpl_spec',r.spec||'9:16');
   set('tpl_font',r.font||'');
@@ -7989,6 +7994,7 @@ function lgLoadActive(){
   set('lgLineSpacing',r.line_spacing||1.2);
   let t=document.getElementById('lgCurText');
   if(t) t.value=r.text||'';
+  lgFormReady=true;    // 表单已与当前区域对齐，此后才允许回写
   syncCreatorLabels(); updatePvSpec('tpl');
 }
 function lgDrawBoxes(){
