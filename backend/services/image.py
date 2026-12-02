@@ -237,12 +237,26 @@ def _hex_to_rgba(hex_color, alpha=255):
         return (0, 0, 0, int(alpha))   # 颜色值被改坏时兜底为黑色，绝不中断批处理
 
 
-def _anchor_x(anchor, cx, tw):
+def _anchor_x(anchor, cx, tw, max_w, W):
+    """把「对齐方式」换算成该行文字的绘制起点 x。
+
+    模板语义（见 图片文字布局模板_实施方案_v1.md）：pos.x 是文字区域的**中心点**，
+    max_width_ratio 是该区域的宽度。因此对齐是在这个框内进行的：
+      - 左对齐：文字左边缘贴框左边（cx - max_w/2）
+      - 右对齐：文字右边缘贴框右边（cx + max_w/2）
+      - 居中  ：文字中心贴框中心（cx）
+    旧实现把 cx 当成文字边缘锚点（left→cx、right→cx-tw），从用户视角看左右正好相反：
+    选「左对齐」文字却从中心往右伸。此处按框内对齐修正，图片与视频字幕共用同一逻辑。
+
+    框靠近画面边缘时把它钳制在 [0, W] 内，避免贴边位置的文字被裁掉半截。
+    """
+    frame_l = max(0.0, cx - max_w / 2.0)
+    frame_r = min(float(W), cx + max_w / 2.0)
     if anchor == "left":
-        return cx
+        return frame_l
     if anchor == "right":
-        return cx - tw
-    return cx - tw / 2.0
+        return max(0.0, frame_r - tw)
+    return max(0.0, min(float(W) - tw, cx - tw / 2.0))
 
 
 def _wrap_text(text, font, max_width):
@@ -407,7 +421,7 @@ def _draw_text_layers(W: int, H: int, style: dict, content: str):
         sd = ImageDraw.Draw(shadow_layer)
         for i, line in enumerate(lines):
             tw = sd.textlength(line, font=font)
-            x = _anchor_x(anchor, cx, tw)
+            x = _anchor_x(anchor, cx, tw, max_w, W)
             _paint_line(shadow_layer, x + sh_off, y0 + i * lh + sh_off, line, font,
                         sh_color, font_size=font_size, bold=bold, italic=italic,
                         underline=underline, ascent=ascent)
@@ -424,7 +438,7 @@ def _draw_text_layers(W: int, H: int, style: dict, content: str):
     stroke_color = _hex_to_rgba(stroke.get("color", "#000000"), int(255 * opacity))
     for i, line in enumerate(lines):
         tw = md.textlength(line, font=font)
-        x = _anchor_x(anchor, cx, tw)
+        x = _anchor_x(anchor, cx, tw, max_w, W)
         _paint_line(main_layer, x, y0 + i * lh, line, font, text_color,
                     font_size=font_size, stroke_w=stroke_w, stroke_color=stroke_color,
                     bold=bold, italic=italic, underline=underline, ascent=ascent)

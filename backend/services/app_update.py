@@ -31,8 +31,8 @@ from datetime import datetime, timedelta
 from ..core.config import CONFIG_DIR, load_config, save_config
 
 APP_NAME = "光影工坊"
-APP_VERSION = "1.0.6"
-RELEASE_DATE = "2026-12-01"
+APP_VERSION = "1.0.7"
+RELEASE_DATE = "2026-12-02"
 REPO_URL = "https://github.com/Mekbo/LightFrame.git"
 REPO_WEB = "https://github.com/Mekbo/LightFrame"
 REPO_API = "https://api.github.com/repos/Mekbo/LightFrame/releases/latest"
@@ -52,10 +52,19 @@ _NET_BACKOFF = 0.6       # 重试间隔基数（秒），逐次递增
 _lock = threading.Lock()
 _LAST_SSL_MODE = "default"   # 最近一次成功的证书策略，供状态接口展示诊断
 # 构建标记：一旦错误信息里出现它，即证明本版本代码已被加载（用于排查"替换后未重启"）
-BUILD_TAG = "v1.0.6-aigen-20261201"
+BUILD_TAG = "v1.0.7-layout-fix-20261202"
 
 # 本地功能更新日志（随版本发布维护；远端 Release 说明另行展示）
 CHANGELOG = [
+    {
+        "version": "1.0.7",
+        "date": RELEASE_DATE,
+        "title": "此次功能更新：文字对齐方向与多区域模板编辑修复",
+        "items": [
+            "修复图片模板与视频模板（字幕 / 标题）文字对齐方向反向的问题：选「左对齐」文字现在贴框左侧、「右对齐」贴框右侧，单行与多行逐行一致；文字框贴近画面边缘时自动收进画面内，不再被裁掉半截",
+            "修复模板中心多区域图片模板再次编辑时区域 1 设置被其它区域覆盖、文案被清空的问题：多行文案模板重新打开后各处样式与文案原样保留，区域间来回切换不再串数据",
+        ],
+    },
     {
         "version": "1.0.6",
         "date": RELEASE_DATE,
