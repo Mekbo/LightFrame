@@ -198,6 +198,7 @@ class TaskManager:
                         t.setdefault("starred", False)
                         t.setdefault("deleted_at", "")
                         t.setdefault("template_id", "")
+                        t.setdefault("template_name", "")
                         self.tasks[tid] = t
         except Exception:
             pass
@@ -229,15 +230,21 @@ class TaskManager:
                 "started_at": None,   # 进入 running 时记录开始时间（前端据此估算剩余倒计时）
                 # 成品库字段：星标 / 软删除时间 / 生成时所用模板 id（供反查）
                 "starred": False, "deleted_at": "", "template_id": "",
+                "template_name": "",
             }
             self.persist()
 
-    def tag(self, tid, template_id=""):
-        """记录任务所用模板 id（供成品库按模板反查）。"""
+    def tag(self, tid, template_id="", template_name=""):
+        """记录任务所用模板 id / 名称（供成品库按模板反查）。
+
+        名称随任务一起持久化：移机导入后即使本机模板中心已无该模板，
+        「全部模板」下拉仍能显示原来的模板名，而不是一串 id。
+        """
         with self._lock:
             t = self.tasks.get(tid)
             if t and template_id:
                 t["template_id"] = str(template_id)
+                t["template_name"] = str(template_name or "")
                 self.persist()
 
     def star(self, tid, value: bool) -> bool:

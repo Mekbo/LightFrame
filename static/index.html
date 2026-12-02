@@ -3452,8 +3452,12 @@ function fillTplFilter(){
   const names={};
   (window.__textTplList||[]).forEach(t=>{names[t.id]=t.name;});
   (window.__videoTplList||[]).forEach(t=>{names[t.id]=t.name;});
+  // 模板中心可能尚未加载，或工程包从别的机器导入后本机已无该模板：
+  // 用任务记录里随包保存的 template_name 兜底，避免下拉只显示一串 id。
+  const taskNames={};
+  allTasks.forEach(t=>{ if(t.template_id&&t.template_name) taskNames[t.template_id]=t.template_name; });
   sel.innerHTML='<option value="">全部模板</option>'+ids.map(id=>
-    '<option value="'+esc(id)+'">'+esc(names[id]||id.slice(0,8))+'</option>').join('');
+    '<option value="'+esc(id)+'">'+esc(names[id]||taskNames[id]||id.slice(0,8))+'</option>').join('');
   sel.value=ids.includes(cur)?cur:'';
 }
 function taskCounts(){
@@ -7464,11 +7468,13 @@ async function toggleStar(tid){
   const t=allTasks.find(x=>x.id===tid); if(!t) return;
   const next=!t.starred;
   try{
-    await fetch('/api/tasks/'+encodeURIComponent(tid)+'/star',{method:'POST',
+    const r=await fetch('/api/tasks/'+encodeURIComponent(tid)+'/star',{method:'POST',
       headers:{'Content-Type':'application/json'},body:JSON.stringify({starred:next})});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok || !j.ok || j.starred!==next) throw new Error(j.error||('HTTP '+r.status));
     t.starred=next; updateCard(t);
     toast(next?'已加星标':'已取消星标','ok');
-  }catch(e){ toast('星标操作失败：'+e,'error'); }
+  }catch(e){ toast('星标操作失败：'+(e&&e.message?e.message:e),'error'); }
 }
 async function importProjectFile(input){
   const f=input.files&&input.files[0]; if(!f) return;

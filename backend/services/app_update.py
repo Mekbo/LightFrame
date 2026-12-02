@@ -31,7 +31,7 @@ from datetime import datetime, timedelta
 from ..core.config import CONFIG_DIR, load_config, save_config
 
 APP_NAME = "光影工坊"
-APP_VERSION = "1.0.8"
+APP_VERSION = "1.0.9"
 RELEASE_DATE = "2026-12-02"
 REPO_URL = "https://github.com/Mekbo/LightFrame.git"
 REPO_WEB = "https://github.com/Mekbo/LightFrame"
@@ -52,10 +52,21 @@ _NET_BACKOFF = 0.6       # 重试间隔基数（秒），逐次递增
 _lock = threading.Lock()
 _LAST_SSL_MODE = "default"   # 最近一次成功的证书策略，供状态接口展示诊断
 # 构建标记：一旦错误信息里出现它，即证明本版本代码已被加载（用于排查"替换后未重启"）
-BUILD_TAG = "v1.0.8-tier2-20261202"
+BUILD_TAG = "v1.0.9-fixes-20261202"
 
 # 本地功能更新日志（随版本发布维护；远端 Release 说明另行展示）
 CHANGELOG = [
+    {
+        "version": "1.0.9",
+        "date": "2026-12-02",
+        "title": "此次功能更新：工程包 / 星标 / 备份恢复 / 模板反查问题修复",
+        "items": [
+            "修复工程包导入后显示「恢复成品 0 个」的问题：成品实体现在随包导出并完整写回，导入后成品数量、预览与下载都正常；工程包不再携带原机器的绝对路径，换机器导入可直接用",
+            "修复加星标提示成功、刷新后却丢失的问题：服务端返回真实星标状态，界面确认成功后才更新，操作失败会明确提示",
+            "完整备份恢复增加路径重映射：换机器恢复后任务产物路径自动指向新机器的安装目录，同机恢复内容完全不变；二进制素材与成品原样保留",
+            "修复工程包导入后在「全部模板」里查不到所用模板的问题：模板 id 与名称随工程包一起保存，图片与视频任务导入后都能按模板反查，模板名也随包显示",
+        ],
+    },
     {
         "version": "1.0.8",
         "date": "2026-12-02",

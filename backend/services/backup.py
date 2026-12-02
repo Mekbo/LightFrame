@@ -254,6 +254,10 @@ def create(op: str = "") -> tuple[bytes, str, str]:
         manifest = {
             "format": FORMAT, "version": VERSION,
             "created_at": datetime.now().isoformat(timespec="seconds"),
+            # 记录导出机安装根，仅供恢复时把内容里的绝对路径重映射到新机器；
+            # 包内所有文件路径本身仍是 payload/ 下的相对路径。
+            "base_dir": str(BASE_DIR.resolve()),
+            "base_dir_posix": Path(BASE_DIR).as_posix(),
             "files": files,
         }
         mb = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
@@ -358,6 +362,10 @@ def create_stream(op: str) -> tuple[Path, int, str, str]:
             manifest = {
                 "format": FORMAT, "version": VERSION,
                 "created_at": datetime.now().isoformat(timespec="seconds"),
+                # 记录导出机安装根，仅供恢复时把内容里的绝对路径重映射到新机器；
+                # 包内所有文件路径本身仍是 payload/ 下的相对路径。
+                "base_dir": str(BASE_DIR.resolve()),
+                "base_dir_posix": Path(BASE_DIR).as_posix(),
                 "files": files,
             }
             z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
@@ -432,6 +440,91 @@ def parse(data: bytes, op: str = "") -> tuple[dict, dict[str, bytes]] | None:
         return None
 
 
+# ---------------- 恢复时的绝对路径重映射（移机兼容） ----------------
+#
+# 备份包内路径是 payload/ 相对路径，恢复落点由 BASE_DIR 决定，包结构本身
+# 换机可用。但 config/tasks.json、data/projects/**/project.json 等记录里
+# 保存着任务产物的绝对路径（导出机盘符 / 安装目录），换机恢复后会全部失效。
+# 因此在写盘前把文本内容里的旧机路径映射到当前 BASE_DIR。
+
+_TEXT_EXTS = {
+    ".json", ".txt", ".md", ".csv", ".yaml", ".yml", ".ini", ".conf", ".log",
+}
+
+
+def _remap_str_path(s):
+    """把仍指向旧机的绝对路径按 space/ data/ config/ 锚点映射到当前 BASE_DIR。
+
+    只处理短且不含空格的字符串，避免误伤提示词、文案正文；未匹配锚点的
+    绝对路径（例如用户自定义的外部输出目录）保持原样，不做猜测。
+    """
+    if not isinstance(s, str) or len(s) < 6 or len(s) > 500 or " " in s:
+        return s
+    norm = s.replace("\\", "/")
+    if not (re.match(r"^[A-Za-z]:/", norm) or norm.startswith("/")):
+        return s
+    m = re.search(
+        r"/(?:space|data|config|templates|video_templates|prompt_templates)(?:/|$)",
+        norm)
+    if not m:
+        return s
+    return str(BASE_DIR / norm[m.start() + 1:])
+
+
+def _remap_json(v):
+    if isinstance(v, str):
+        return _remap_str_path(v)
+    if isinstance(v, dict):
+        return {k: _remap_json(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_remap_json(x) for x in v]
+    return v
+
+
+def _remap_paths(raw: bytes, arc: str, old_base: str = "",
+                 old_posix: str = "") -> bytes:
+    """写盘前重映射内容里的旧机绝对路径；二进制媒体文件原样返回。
+
+    ① manifest 记录了导出机根目录时做精确替换（含 JSON 里的反斜杠转义形态）；
+    ② 旧备份包没有该记录时，对 JSON 递归按锚点兜底映射。
+    同机恢复时替换结果与原值一致，不改变任何内容。
+    """
+    if Path(arc).suffix.lower() not in _TEXT_EXTS:
+        return raw
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw
+    original = text
+    new_win = str(BASE_DIR.resolve())
+    new_posix = Path(BASE_DIR).as_posix()
+    pairs = []
+    if old_base:
+        pairs.append((old_base, new_win))
+        pairs.append((old_base.replace("\\", "\\\\"),
+                      new_win.replace("\\", "\\\\")))
+    if old_posix:
+        pairs.append((old_posix, new_posix))
+    for a, b in pairs:
+        if a and a != b:
+            text = text.replace(a, b)
+    if text != original:
+        # 精确替换已生效：保留原有缩进 / 键顺序 / 转义，只换路径片段。
+        return text.encode("utf-8")
+    # 旧包没有 base_dir 时按锚点兜底；只有确实发生重映射才重新序列化，
+    # 否则原样返回字节，保证「恢复」是字节级还原（不无故改写配置格式）。
+    if arc.lower().endswith(".json"):
+        try:
+            obj = json.loads(text)
+            mapped = _remap_json(obj)
+            dumped = json.dumps(mapped, ensure_ascii=False, indent=2)
+            if dumped != json.dumps(obj, ensure_ascii=False, indent=2):
+                return dumped.encode("utf-8")
+        except Exception:
+            pass
+    return raw
+
+
 def _rollback_dir() -> Path:
     d = CONFIG_DIR / "_backup" / ("restore_" + datetime.now().strftime("%Y%m%d_%H%M%S"))
     d.mkdir(parents=True, exist_ok=True)
@@ -474,9 +567,12 @@ def apply(data: bytes, op: str = "") -> dict | None:
     if not got:
         return None
     _manifest, blobs = got
+    old_base = str(_manifest.get("base_dir") or "")
+    old_posix = str(_manifest.get("base_dir_posix") or "")
     rollback = auto_rollback(op)
     report(op, "准备写入文件", 73)
     written = 0
+    remapped = 0
     total = max(1, len(blobs))
     # 先清旧目录再写（仅 payload 内明确路径），避免残留文件干扰
     for i, (arc, raw) in enumerate(blobs.items()):
@@ -488,13 +584,16 @@ def apply(data: bytes, op: str = "") -> dict | None:
         except Exception:
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(raw)
+        payload = _remap_paths(raw, arc, old_base, old_posix)
+        if payload != raw:
+            remapped += 1
+        target.write_bytes(payload)
         written += 1
         if i % 5 == 0 or i == total - 1:
             report(op, "写入文件 %d/%d" % (i + 1, total),
                    75 + int(22 * (i + 1) / total))
     report(op, "恢复完成，请重启服务", 99)
-    return {"written": written, "rollback": rollback,
+    return {"written": written, "remapped": remapped, "rollback": rollback,
             "need_restart": True, "at": datetime.now().isoformat(timespec="seconds")}
 
 

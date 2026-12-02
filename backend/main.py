@@ -1086,10 +1086,25 @@ def delete_task(tid: str, request: Request):
 # ---------------- 成品库：星标 / 回收站 / 按模板反查 ----------------
 
 @app.post("/api/tasks/{tid}/star")
-def star_task(tid: str, request: Request, starred: bool = Body(default=True)):
+def star_task(tid: str, request: Request,
+              payload: dict | bool | None = Body(default=None)):
+    """设置星标。兼容前端的对象体 {"starred": bool} 与裸布尔体（旧调用方）。
+
+    历史 bug：参数曾写成 `starred: bool = Body(default=True)`，FastAPI 会把整个
+    请求体当成一个布尔值解析，前端发 {"starred": true} 直接 422，后端从未执行；
+    前端又不检查响应就改本地状态，于是「显示加成功、刷新后没了」。
+    """
     if not owned_task(tid, request):
         return fail("FORBIDDEN", "无权操作该任务")
-    return {"ok": True, "starred": mgr.star(tid, bool(starred))}
+    if isinstance(payload, dict):
+        raw = payload.get("starred", True)
+        value = raw is True or str(raw).lower() in ("true", "1", "yes")
+    elif isinstance(payload, bool):
+        value = payload
+    else:
+        value = True
+    ok = mgr.star(tid, value)
+    return {"ok": bool(ok), "starred": value}
 
 
 @app.get("/api/tasks/recycle")
@@ -1887,10 +1902,11 @@ async def create_image_task(request: Request,
     mgr.register(tid, kind="image", total=len(items),
                  out_dir=str(target), owner_id=uid)
     mgr.tasks[tid]["label"] = build_op_label(cfg)
-    # 成品库：记录所用文字模板 id，供「按模板反查」
-    _img_text_tpl = str(((cfg.get("image") or {}).get("text") or {}).get("template_id") or "")
+    # 成品库：记录所用文字模板 id / 名称，供「按模板反查」
+    _img_text = ((cfg.get("image") or {}).get("text") or {})
+    _img_text_tpl = str(_img_text.get("template_id") or "")
     if _img_text_tpl:
-        mgr.tag(tid, _img_text_tpl)
+        mgr.tag(tid, _img_text_tpl, str(_img_text.get("template_name") or ""))
     asyncio.create_task(run_image_task(tid, items, cfg, str(target)))
     return {"task_id": tid, "total": len(items), "out_dir": str(target)}
 
@@ -2218,9 +2234,10 @@ async def create_video_task(request: Request,
     mgr.register(tid, kind="video", total=len(items),
                  out_dir=str(target), owner_id=uid)
     mgr.tasks[tid]["label"] = build_video_op_label(cfg, len(items))
-    _vid_tpl_id = str((cfg.get("video") or {}).get("template_id") or "")
+    _vid = cfg.get("video") or {}
+    _vid_tpl_id = str(_vid.get("template_id") or "")
     if _vid_tpl_id:
-        mgr.tag(tid, _vid_tpl_id)
+        mgr.tag(tid, _vid_tpl_id, str(_vid.get("template_name") or ""))
     asyncio.create_task(run_video_task(tid, items, cfg, str(target),
                                        cover_items, script_items,
                                        voice_items, bgm_items, user=user))
@@ -2813,9 +2830,28 @@ async def import_project(request: Request, file: UploadFile = File(...)):
         if p.is_file() and basename_ok(p.name):
             shutil.copyfile(str(p), str(target / p.name))
             outputs.append(p.name)
-    mgr.register(new_tid, kind=kind, total=len(outputs), out_dir=str(target), owner_id=uid)
+    # 导入后的目标目录按当前机器重新生成，写回快照供后续「原样重试」使用；
+    # 工程包本身不带任何旧机器绝对路径。
+    try:
+        pj_path = d / "project.json"
+        pj = json.loads(pj_path.read_text(encoding="utf-8"))
+        pj["out_dir"] = str(target)
+        pj["outputs"] = outputs
+        pj_path.write_text(json.dumps(pj, ensure_ascii=False, indent=2),
+                           encoding="utf-8")
+        proj = pj
+    except Exception:
+        pass
+    declared = len([x for x in (proj.get("outputs") or []) if x])
+    mgr.register(new_tid, kind=kind, total=max(len(outputs), declared),
+                 out_dir=str(target), owner_id=uid)
     mgr.tasks[new_tid]["label"] = "导入工程 · " + str(proj.get("label") or "")
-    mgr.tag(new_tid, str((proj.get("cfg") or {}).get("video", {}).get("template_id") or ""))
+    # 成品库「按模板反查」：以工程包顶层 template_id / template_name 为准
+    # （导出时写入），旧包按 cfg.image.text / cfg.video 两处兜底。图片加文字
+    # 任务的模板 id 在 cfg.image.text 里，只读 cfg.video 会让导入任务永远
+    # 查不到模板——这正是「新建能反查、导入后反查不到」的原因。
+    _tpl_id, _tpl_name = project_svc.template_of(proj, proj.get("cfg") or {})
+    mgr.tag(new_tid, _tpl_id, _tpl_name)
     mgr.progress(new_tid, status="done", percent=100, stage="已导入", outputs=outputs)
     space_svc.mark_dirty(uid)
     auth.audit(user, "project.import", f"tid={new_tid},files={len(outputs)}")
