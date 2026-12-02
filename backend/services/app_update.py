@@ -31,7 +31,7 @@ from datetime import datetime, timedelta
 from ..core.config import CONFIG_DIR, load_config, save_config
 
 APP_NAME = "光影工坊"
-APP_VERSION = "1.0.7"
+APP_VERSION = "1.0.8"
 RELEASE_DATE = "2026-12-02"
 REPO_URL = "https://github.com/Mekbo/LightFrame.git"
 REPO_WEB = "https://github.com/Mekbo/LightFrame"
@@ -52,13 +52,25 @@ _NET_BACKOFF = 0.6       # 重试间隔基数（秒），逐次递增
 _lock = threading.Lock()
 _LAST_SSL_MODE = "default"   # 最近一次成功的证书策略，供状态接口展示诊断
 # 构建标记：一旦错误信息里出现它，即证明本版本代码已被加载（用于排查"替换后未重启"）
-BUILD_TAG = "v1.0.7-layout-fix-20261202"
+BUILD_TAG = "v1.0.8-tier2-20261202"
 
 # 本地功能更新日志（随版本发布维护；远端 Release 说明另行展示）
 CHANGELOG = [
     {
+        "version": "1.0.8",
+        "date": "2026-12-02",
+        "title": "此次功能更新：工程包 / 成品库 / 一键备份恢复 / 任务通知",
+        "items": [
+            "工程包导出与导入：把一个成品的素材、模板、脚本、配音与成品一起打包成实体 zip，换机器后一键导入继续用；逐文件校验，损坏或路径越界的包会被拒绝",
+            "成品库：任务可星标收藏、按所用模板反查；删除先进回收站，支持恢复、按保留天数清理、分页，以及批量恢复 / 彻底删除",
+            "一键备份与恢复：后台生成完整备份，页面显示进度、完成后通知并可手动下载；备份文件可删除到回收站再恢复，文件列表支持分页；恢复后可点「重启系统」使内容生效",
+            "任务完成通知：支持浏览器通知与自定义 webhook（HMAC 签名），通知记录可查；模型密钥 secrets.json 可单独导出 / 导入，迁移更省事",
+            "修复任务卡片与回收站里长名称撑破卡片、压到相邻卡片的问题：超长自动省略，鼠标悬停可看完整名称",
+        ],
+    },
+    {
         "version": "1.0.7",
-        "date": RELEASE_DATE,
+        "date": "2026-12-02",
         "title": "此次功能更新：文字对齐方向与多区域模板编辑修复",
         "items": [
             "修复图片模板与视频模板（字幕 / 标题）文字对齐方向反向的问题：选「左对齐」文字现在贴框左侧、「右对齐」贴框右侧，单行与多行逐行一致；文字框贴近画面边缘时自动收进画面内，不再被裁掉半截",
@@ -67,7 +79,7 @@ CHANGELOG = [
     },
     {
         "version": "1.0.6",
-        "date": RELEASE_DATE,
+        "date": "2026-12-02",
         "title": "此次功能更新：AI 生图与图片文字布局",
         "items": [
             "图片处理新增「AI 生图」（Live 图提取之后）：提示词配参考图即可出图，支持 1K/2K/4K/8K、画面比例、透明背景、生成数量，以及写实摄影 / 电影质感 / 国风水墨 / 3D 卡通 / 极简扁平 5 种风格",

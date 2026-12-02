@@ -381,7 +381,8 @@
   .task{border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-bottom:8px;background:#fff}
   .task-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;white-space:nowrap;font-size:calc(12px * var(--fs))}
   .task .sel{width:15px;height:15px;accent-color:var(--blue);cursor:pointer;flex:none}
-  .task-id{font-size:calc(12px * var(--fs));font-weight:700;color:var(--ink)}
+  /* 任务标题：长文案必须单行省略，绝不撑破卡片压到相邻卡片（此前只有手机端与列表视图有约束） */
+  .task-id{font-size:calc(12px * var(--fs));font-weight:700;color:var(--ink);flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .task-eta{color:var(--muted);font-size:calc(11px * var(--fs));padding:1px 8px;border-radius:20px;background:#f1f3f7;white-space:nowrap}
   .task-fail{color:#c0392b;font-size:calc(11px * var(--fs));background:#fff1ef;border-radius:6px;padding:1px 7px;max-width:min(52vw,560px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .task-count{color:var(--ink)}
@@ -699,6 +700,16 @@
     #panel-tasks .pager button{flex:1 1 auto;min-width:0;padding:7px 6px;font-size:calc(11px * var(--fs))}
     #panel-tasks .pager #pageInfo{flex:0 0 auto;font-size:calc(11px * var(--fs))}
   }
+  /* 成品库：星标 / 回收站 / 筛选 */
+  .star-btn{padding:2px 6px;font-size:calc(16px * var(--fs));line-height:1;color:var(--muted)}
+  .star-btn.starred{color:#f5a623}
+  .tf-star{display:inline-flex;align-items:center;gap:4px;font-size:calc(12px * var(--fs));white-space:nowrap;color:var(--muted)}
+  #panel-tasks .task-toolbar select{max-width:160px}
+  .recycle-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+  .recycle-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:6px}
+  /* 回收站名称：备份文件名 backup_full_<MD5>.zip 很长，同样单行省略，悬停看全文 */
+  .recycle-row .recycle-name{flex:1 1 0;min-width:0;max-width:100%;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .recycle-row .recycle-time{color:var(--muted);font-size:calc(11px * var(--fs))}
   /* 平板 / 窄窗（601–920px）：只放行自动换行，保持桌面端的按钮密度，避免临界宽度横向溢出 */
   @media (min-width:601px) and (max-width:920px){
     #panel-tasks .task-toolbar{flex-wrap:wrap;row-gap:6px}
@@ -1197,6 +1208,8 @@
           <button data-tool="general"><span class="ic">🛠️</span>全局设置<span class="dot"></span></button>
           <button data-tool="ai" class="need-login"><span class="ic">🤖</span>AI 大模型<span class="dot"></span></button>
           <button data-tool="users" class="need-login"><span class="ic">👥</span>用户管理<span class="dot"></span></button>
+          <button data-tool="recycle" class="need-login"><span class="ic">🗑️</span>回收站<span class="dot"></span></button>
+          <button data-tool="backup" class="need-login admin-only"><span class="ic">💾</span>备份/恢复<span class="dot"></span></button>
         </div>
       </div>
       <!-- 关于应用：系统设置之后 -->
@@ -2356,6 +2369,30 @@
         </div>
         <div class="hint" style="margin-top:4px">补丁只覆盖程序文件，安装过程不停服、不影响正在执行的任务。装好后应用会等任务队列清空（执行中与排队中都为 0）自动重启生效；若有任务在跑，会提示「请空闲时间再重启应用」并持续等待。</div>
       </div>
+
+      <!-- 任务完成通知（浏览器 + webhook） -->
+      <div id="notifyBlock" style="border-top:1px dashed var(--line);margin-top:14px;padding-top:12px">
+        <h3 style="margin:0 0 6px">🔔 任务完成通知</h3>
+        <div class="hint" style="margin-bottom:8px">浏览器通知：在本机弹出系统通知（需授权）；webhook：把任务完成 / 失败事件推送到你的服务器或机器人地址，适合公司 / 家里双机不盯页面。两者可同时开启。</div>
+        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="nf_browser"> 开启浏览器通知</label>
+        <button class="btn-ghost btn-sm" style="margin-top:4px" onclick="requestNotifyPermission()">授权浏览器通知</button>
+        <div id="nf_permission_hint" class="hint" style="margin-top:2px"></div>
+        <div id="notifyAdminOnly" style="display:none;margin-top:8px">
+          <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="nf_webhook_on"> 开启 webhook 推送</label>
+          <label>接收地址（http(s)）</label>
+          <input type="text" id="nf_webhook_url" placeholder="https://your-server.example.com/hook" style="width:100%;box-sizing:border-box">
+          <label>签名密钥（可选，接收方可用 HMAC-SHA256 验签）</label>
+          <input type="password" id="nf_webhook_secret" placeholder="留空则不签名" style="width:100%;box-sizing:border-box">
+          <div class="row" style="gap:8px;margin-top:6px;align-items:center">
+            <label style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="nf_evt_done" checked> 完成</label>
+            <label style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="nf_evt_failed" checked> 失败</label>
+            <button class="btn-ghost btn-sm" onclick="saveNotifyConfig()">保存通知设置</button>
+            <button class="btn-ghost btn-sm" onclick="testWebhook()">测试 webhook</button>
+          </div>
+          <div id="nf_result" class="hint" style="margin-top:4px"></div>
+        </div>
+      </div>
+
       <button class="btn-gold" style="width:100%;margin-top:12px" onclick="saveConfig()">保存设置</button>
     </div>
 
@@ -2537,6 +2574,85 @@
             <select id="new_user_role" style="flex:1"><option value="user">普通用户</option><option value="admin">管理员</option></select>
             <button class="btn-ghost btn-sm" style="flex:1" onclick="doCreateUser()">创建用户</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 系统设置：回收站（任务成品 + 备份文件） -->
+    <div class="panel need-login" id="panel-recycle">
+      <h2 style="margin-top:0">🗑️ 回收站</h2>
+      <div class="hint" style="margin:0 0 10px">删除的任务成品与备份文件会先放到这里，可批量恢复；彻底删除后不可恢复。清理按「进入回收站的时间」计算。</div>
+      <div class="recycle-toolbar">
+        <label style="margin:0;display:flex;align-items:center;gap:5px"><input type="checkbox" id="recycleSelectAll" onchange="toggleRecycleAll(this.checked)"> 全选本页</label>
+        <span class="spacer"></span>
+        <button class="btn-ghost btn-sm" id="recycleBatchRestore" onclick="batchRestoreRecycle()" disabled>批量恢复</button>
+        <button class="btn-ghost btn-sm" id="recycleBatchPurge" onclick="batchPurgeRecycle()" style="color:#e5484d" disabled>批量彻底删除</button>
+      </div>
+      <div class="recycle-toolbar">
+        <label>保留天数 <input type="number" id="recycleDays" value="30" min="0" max="3650" style="width:70px"> （0=全部）</label>
+        <button class="btn-ghost btn-sm" onclick="cleanupRecycle()" style="color:#e5484d">清理过期</button>
+        <button class="btn-ghost btn-sm" onclick="loadRecycleList()">刷新</button>
+      </div>
+      <div class="row" style="gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap">
+        <label style="margin:0">每页
+          <select id="recyclePageSize" onchange="onRecyclePageSize()" style="width:auto">
+            <option value="10">10 条</option><option value="20">20 条</option><option value="50">50 条</option>
+          </select>
+        </label>
+        <span class="spacer"></span>
+        <button class="btn-ghost btn-sm" id="recyclePrev" onclick="changeRecyclePage(-1)">上一页</button>
+        <span id="recyclePageInfo" class="hint" style="margin:0">第 1 / 1 页</span>
+        <button class="btn-ghost btn-sm" id="recycleNext" onclick="changeRecyclePage(1)">下一页</button>
+      </div>
+      <div id="recycleList" style="margin-top:10px;min-height:120px"></div>
+    </div>
+
+    <!-- 系统设置：一键备份与恢复（仅管理员） -->
+    <div class="panel need-login admin-only" id="panel-backup">
+      <h2 style="margin-top:0">💾 备份 / 恢复</h2>
+      <div class="hint" style="margin:0 0 10px">备份包含：我的空间（素材 / 产物）、配置、任务记录、模板与工程快照；<b>模型密钥单独导出</b>，不随主备份包传播。恢复前会自动生成回滚点。</div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="btn-gold btn-sm" onclick="exportBackup()">导出完整备份</button>
+        <button class="btn-ghost btn-sm" onclick="document.getElementById('backupFile').click()">从备份恢复</button>
+        <input type="file" id="backupFile" accept=".zip" style="display:none" onchange="restoreBackupFile(this)">
+        <button class="btn-ghost btn-sm" onclick="exportSecrets()">导出模型密钥</button>
+        <button class="btn-ghost btn-sm" onclick="document.getElementById('secretsFile').click()">导入模型密钥</button>
+        <input type="file" id="secretsFile" accept=".json" style="display:none" onchange="importSecretsFile(this)">
+        <button class="btn-ghost btn-sm" onclick="restartSystem()">🔁 重启系统</button>
+      </div>
+      <div class="hint" style="margin:8px 0 0">恢复备份或导入密钥后需重启系统才会生效；服务会在后台自动拉起，页面自动检测恢复。</div>
+
+      <div id="backupJobBox" style="display:none;border:1px solid var(--line);border-radius:10px;padding:14px;background:#fbfdff;margin-top:14px">
+        <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:8px">
+          <b id="backupJobTitle">正在处理备份…</b>
+          <span id="backupJobPct" style="font-weight:700;color:#c47f00">0%</span>
+        </div>
+        <div style="height:12px;border-radius:8px;background:var(--line);overflow:hidden">
+          <div id="backupJobBar" style="height:100%;width:0%;background:linear-gradient(90deg,#c47f00,#f0b429);transition:width .35s ease"></div>
+        </div>
+        <div id="backupJobStage" class="hint" style="margin-top:8px">准备中…</div>
+        <div id="backupJobNote" class="hint" style="margin-top:4px">任务在后台执行，可继续使用其它功能；完成后会发送通知。</div>
+        <button class="btn-gold btn-sm" id="backupDownloadBtn" style="display:none;margin-top:10px" onclick="downloadBackup()">下载备份文件</button>
+      </div>
+      <div id="backupResult" class="hint" style="margin-top:10px"></div>
+
+      <div style="border-top:1px dashed var(--line);margin-top:16px;padding-top:14px">
+        <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:8px">
+          <b>📚 备份文件</b>
+          <button class="btn-ghost btn-sm" onclick="loadBackupFiles()">刷新列表</button>
+        </div>
+        <div class="hint" style="margin-bottom:8px">命名统一为 <b>backup_full_&lt;MD5&gt;.zip</b>，按备份时间倒序；点「删除」只是移入回收站，可在回收站恢复或彻底删除，重启服务后历史文件仍可下载。</div>
+        <div id="backupFileList"><div class="hint">加载中…</div></div>
+        <div class="row" style="gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap">
+          <label style="margin:0">每页
+            <select id="backupFilePageSize" onchange="onBackupFilePageSize()" style="width:auto">
+              <option value="10">10 条</option><option value="20">20 条</option><option value="50">50 条</option>
+            </select>
+          </label>
+          <span class="spacer"></span>
+          <button class="btn-ghost btn-sm" id="backupFilePrev" onclick="changeBackupFilePage(-1)">上一页</button>
+          <span id="backupFilePageInfo" class="hint" style="margin:0">第 1 / 1 页</span>
+          <button class="btn-ghost btn-sm" id="backupFileNext" onclick="changeBackupFilePage(1)">下一页</button>
         </div>
       </div>
     </div>
@@ -2786,7 +2902,11 @@
         <button class="btn-ghost btn-sm" onclick="toggleSelInvert()">⇄ 反选</button>
         <button class="btn-ghost btn-sm" onclick="batchClear()" title="可一键清除单个或多个任务，不会删除已完成的图片。">批量清除</button>
         <button class="btn-ghost btn-sm" onclick="downloadZip()" id="zipBtn" title="可选择单个或多个任务完成的图片，然后打包保存到指定位置。">打包下载</button>
-        <button class="btn-ghost btn-sm" id="batchDelBtn" onclick="batchDelete()" title="可一键删除单张或多张图片，请谨慎操作！" style="color:#e5484d;border-color:#f3c0c2">批量删除</button>
+        <button class="btn-ghost btn-sm" id="batchDelBtn" onclick="batchDelete()" title="移入回收站，可恢复" style="color:#e5484d;border-color:#f3c0c2">批量删除</button>
+        <button class="btn-ghost btn-sm" onclick="document.getElementById('projectFile').click()" title="从工程包导入：配置+素材+脚本+配音+成品一起恢复">📦 导入工程</button>
+        <input type="file" id="projectFile" accept=".zip" style="display:none" onchange="importProjectFile(this)">
+        <label class="tf-star"><input type="checkbox" id="starOnly" onchange="onStarFilter()" title="只看加星标的成品"> ★ 星标</label>
+        <select id="tplFilter" onchange="onTplFilter()" title="按生成时所用模板反查成品" style="max-width:150px"><option value="">全部模板</option></select>
         <span class="spacer"></span>
         <span class="tv-group">
           <span class="tv-label">显示方式</span>
@@ -3206,6 +3326,7 @@ let localDirHandle = null;        // 图片产物点选的本地文件夹
 let videoLocalDirHandle = null;   // 视频产物点选的本地文件夹（各自独立）
 const taskCards = {};
 const handledDone = new Set();   // 已触发过完成通知的任务（避免重复弹窗/重复下载）
+const handledFailed = new Set(); // 已触发过失败通知的任务（浏览器通知去重）
 const historicalIds = new Set(); // 页面加载时已存在的任务（不重复弹通知）
 const reburnWatch = new Set();   // 已提交、正在等后台重烧完成的任务（完成后单独提示一次）
 const aigenWatch = new Set();    // 已提交、正在等后台生图完成的任务（完成后填入结果网格）
@@ -3313,7 +3434,28 @@ function taskBucket(t){
   if(['running','processing','paused','uploading'].includes(s)) return 'running';
   return 'done';
 }
-function visibleTasks(){ return taskFilter ? allTasks.filter(t=>taskBucket(t)===taskFilter) : allTasks; }
+let starOnly = false;
+let tplFilterId = '';
+function visibleTasks(){
+  let list = allTasks;
+  if(taskFilter) list = list.filter(t=>taskBucket(t)===taskFilter);
+  if(starOnly) list = list.filter(t=>!!t.starred);
+  if(tplFilterId) list = list.filter(t=>String(t.template_id||'')===tplFilterId);
+  return list;
+}
+function onStarFilter(){ starOnly=!!document.getElementById('starOnly')?.checked; renderTasks(); }
+function onTplFilter(){ tplFilterId=document.getElementById('tplFilter')?.value||''; renderTasks(); }
+function fillTplFilter(){
+  const sel=document.getElementById('tplFilter'); if(!sel) return;
+  const cur=sel.value;
+  const ids=[...new Set(allTasks.map(t=>t.template_id).filter(Boolean))];
+  const names={};
+  (window.__textTplList||[]).forEach(t=>{names[t.id]=t.name;});
+  (window.__videoTplList||[]).forEach(t=>{names[t.id]=t.name;});
+  sel.innerHTML='<option value="">全部模板</option>'+ids.map(id=>
+    '<option value="'+esc(id)+'">'+esc(names[id]||id.slice(0,8))+'</option>').join('');
+  sel.value=ids.includes(cur)?cur:'';
+}
 function taskCounts(){
   const c={all:allTasks.length, queue:0, running:0, done:0};
   allTasks.forEach(t=>{ c[taskBucket(t)]++; });
@@ -3467,7 +3609,7 @@ function currentMenuGroup(){
   if(id==='panel-template-center') return 'tplcenter';
   if(id==='panel-material') return 'material';
   if(id==='panel-video') return 'video';
-  if(['panel-general','panel-ai','panel-users'].includes(id)) return 'system';
+  if(['panel-general','panel-ai','panel-users','panel-recycle','panel-backup'].includes(id)) return 'system';
   if(['panel-guide','panel-update','panel-about'].includes(id)) return 'about';
   return 'image';
 }
@@ -3569,6 +3711,8 @@ function activateTool(tool, fromMenu, skipPersist){
   if(tool==='ai') loadAiStatus();
   if(tool==='aigen'){ fillAgFonts(); if(!document.getElementById('ag_model').options.length || document.getElementById('ag_model').options.length<2) populateAiModelSelectors(); else onAgModelChange(); }
   if(tool==='users') openUsersPanel();
+  if(tool==='recycle') loadRecycleList();
+  if(tool==='backup') resumeBackupJob();
   if(tool==='update'){ loadUpdateStatus(false); loadUpdateInstallStatus(); }
   if(fromMenu) focusWorkspace('panel');
   if(!skipPersist) saveLastView({kind:'tool', tool:tool, filter:(tool==='tasks'?(taskFilter||''):'')});
@@ -5976,7 +6120,7 @@ async function doRestartUpdate(){
   }catch(e){ toast('请求失败，请稍后重试','warning'); }
 }
 
-function watchRestartRecovery(){
+function watchRestartRecovery(doneMsg){
   if(updRestartWatch) return;
   updRestartWatch=true; updRestartTries=0;
   const tick=async()=>{
@@ -5986,7 +6130,7 @@ function watchRestartRecovery(){
       if(r.ok){
         const v=await r.json();
         updRestartWatch=false;
-        toast('应用已重启，当前版本 v'+v.current_version+'，更新已生效','ok');
+        toast(doneMsg||('应用已重启，当前版本 v'+v.current_version+'，更新已生效'),'ok');
         await loadUpdateStatus(true);
         await loadUpdateInstallStatus();
         return;
@@ -6281,8 +6425,311 @@ async function loadConfig(){
     populateAiModelSelectors();
     matRefresh();
     updateEnabledSummary();
+    loadNotifySettings();
   }catch(e){ console.warn(e); }
 }
+/* ---------- 任务完成通知：浏览器 + webhook ---------- */
+let notifySettingsCache={};
+async function loadNotifySettings(){
+  try{
+    const j=await (await fetch('/api/notify/config')).json();
+    if(!j.ok) return;
+    notifySettingsCache=j.settings||{};
+    const s=notifySettingsCache;
+    const b=document.getElementById('nf_browser'); if(b) b.checked=s.browser!==false;
+    const adminBlock=document.getElementById('notifyAdminOnly');
+    if(adminBlock) adminBlock.style.display=isAdmin()?'block':'none';
+    if(isAdmin()){
+      const w=document.getElementById('nf_webhook_on'); if(w) w.checked=!!s.webhook_enabled;
+      const u=document.getElementById('nf_webhook_url'); if(u) u.value=s.webhook_url||'';
+      const sec=document.getElementById('nf_webhook_secret'); if(sec) sec.value='';
+      const ev=s.webhook_events||['done','failed'];
+      const d=document.getElementById('nf_evt_done'); if(d) d.checked=ev.includes('done');
+      const f=document.getElementById('nf_evt_failed'); if(f) f.checked=ev.includes('failed');
+    }
+    updateNotifyPermHint();
+  }catch(e){}
+}
+function updateNotifyPermHint(){
+  const el=document.getElementById('nf_permission_hint'); if(!el) return;
+  if(typeof Notification==='undefined'){ el.textContent='当前浏览器不支持通知 API'; return; }
+  el.textContent='授权状态：'+({granted:'已授权',denied:'已拒绝（需在浏览器设置中恢复）',default:'未授权'}[Notification.permission]||'未知');
+}
+async function requestNotifyPermission(){
+  if(typeof Notification==='undefined'){ toast('当前浏览器不支持通知','warning'); return; }
+  const p=await Notification.requestPermission();
+  updateNotifyPermHint();
+  const b=document.getElementById('nf_browser'); if(p==='granted'&&b) b.checked=true;
+  toast(p==='granted'?'浏览器通知已授权':'未获得通知授权',p==='granted'?'ok':'warning');
+}
+function browserNotify(t){
+  try{
+    if(typeof Notification==='undefined'||Notification.permission!=='granted') return;
+    if(notifySettingsCache.browser===false) return;
+    const done=t.status==='done';
+    const n=new Notification(done?'✅ 任务完成':'❌ 任务失败',{
+      body:String(t.label||t.id)+' · '+((t.outputs||[]).length)+' 个成品',
+      tag:'lf-'+t.id, icon:'/static/favicon.ico'
+    });
+    setTimeout(()=>{try{n.close();}catch(e){}},15000);
+  }catch(e){}
+}
+async function saveNotifyConfig(){
+  const payload={
+    browser:!!document.getElementById('nf_browser')?.checked,
+    webhook_enabled:!!document.getElementById('nf_webhook_on')?.checked,
+    webhook_url:(document.getElementById('nf_webhook_url')?.value||'').trim(),
+    webhook_secret:(document.getElementById('nf_webhook_secret')?.value||'').trim(),
+    webhook_events:[...(document.getElementById('nf_evt_done')?.checked?['done']:[]),
+                    ...(document.getElementById('nf_evt_failed')?.checked?['failed']:[])],
+  };
+  try{
+    const j=await (await fetch('/api/notify/config',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})).json();
+    document.getElementById('nf_result').textContent=j.ok?'通知设置已保存':'保存失败：'+(j.error||'');
+    toast(j.ok?'通知设置已保存':'保存失败',j.ok?'ok':'error');
+    if(j.ok) loadNotifySettings();
+  }catch(e){ toast('保存失败：'+e,'error'); }
+}
+async function testWebhook(){
+  try{
+    const j=await (await fetch('/api/notify/test',{method:'POST'})).json();
+    document.getElementById('nf_result').textContent=j.ok?('测试成功，HTTP '+j.http):('测试失败：'+(j.error||''));
+    toast(j.ok?'webhook 测试成功':'webhook 测试失败',j.ok?'ok':'error');
+  }catch(e){ toast('测试失败：'+e,'error'); }
+}
+
+/* ---------- 一键备份与恢复（管理员） ---------- */
+function _downloadBlob(blob,name){
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download=name; document.body.appendChild(a); a.click();
+  URL.revokeObjectURL(a.href); a.remove();
+}
+const BKP_JOB_KEY='lf_backup_job_v1';
+let _bkpJob=null, _bkpPolling=false, _bkpStartedAt=0, _bkpRunToken=0;
+let backupFilesPage=1, backupFilesPageSize=10, backupFilesPages=1;
+function _bkpElapsed(){
+  const s=Math.max(0,Math.floor((Date.now()-_bkpStartedAt)/1000));
+  return s<60?(s+' 秒'):(Math.floor(s/60)+' 分 '+(s%60)+' 秒');
+}
+function _bkpNotify(title,body){
+  toast(title, /失败|失效/.test(title)?'error':'ok');
+  try{
+    if(typeof Notification==='undefined'||Notification.permission!=='granted'||notifySettingsCache.browser===false) return;
+    const n=new Notification(title,{body:String(body||''),tag:'lf-backup',icon:'/static/favicon.ico'});
+    setTimeout(()=>{try{n.close();}catch(e){}},15000);
+  }catch(e){}
+}
+function _bkpShow(title,note){
+  _bkpStartedAt=Date.now();
+  document.getElementById('backupJobBox').style.display='block';
+  document.getElementById('backupJobTitle').textContent=title||'正在处理备份…';
+  document.getElementById('backupJobNote').textContent=note||'任务在后台执行，可继续使用其它功能；完成后会发送通知。';
+  document.getElementById('backupJobBar').style.width='0%';
+  document.getElementById('backupJobPct').textContent='0%';
+  document.getElementById('backupJobStage').textContent='准备中…';
+  document.getElementById('backupDownloadBtn').style.display='none';
+}
+function _bkpSet(p){
+  const pct=Math.max(0,Math.min(100,Number(p.percent)||0));
+  document.getElementById('backupJobBar').style.width=pct+'%';
+  document.getElementById('backupJobPct').textContent=pct+'%';
+  document.getElementById('backupJobStage').textContent=(p.stage||'处理中…')+' · 已用时 '+_bkpElapsed();
+}
+function _bkpPersist(){
+  try{ if(_bkpJob) localStorage.setItem(BKP_JOB_KEY,JSON.stringify(_bkpJob)); else localStorage.removeItem(BKP_JOB_KEY); }catch(e){}
+}
+function _bkpActive(){ return !!(_bkpJob&&!_bkpJob.done); }
+function _bkpBegin(op,kind,filename){
+  _bkpJob={op:op,kind:kind,filename:filename||'',done:false,notified:false,started_at:Date.now()};
+  _bkpStartedAt=_bkpJob.started_at;
+  _bkpShow(kind==='export'?'正在导出完整备份…':'正在从备份恢复…');
+  _bkpPersist();
+}
+/* 通用轮询：不设固定次数上限。大备份可能超过十分钟，前端超时不代表后台停止。
+   返回 {ok:true,...progress} 终态；仅服务端明确失败/过期时返回 {ok:false,error}。 */
+async function pollBackupOp(op,token=0){
+  while(true){
+    if(token && token!==_bkpRunToken) return {ok:false,error:'已取消',cancelled:true};
+    let j;
+    try{
+      const r=await fetch('/api/backup/progress?op='+encodeURIComponent(op));
+      j=await r.json();
+    }catch(e){
+      document.getElementById('backupJobStage').textContent='连接中断，正在重连（后台任务不会被取消）· 已用时 '+_bkpElapsed();
+      await new Promise(r=>setTimeout(r,1500)); continue;
+    }
+    if(!j.ok){
+      const err=typeof j.error==='object'?(j.error&&j.error.message):j.error;
+      return {ok:false,error:err||'操作不存在或已过期'};
+    }
+    _bkpSet(j);
+    if(j.done){
+      if(j.error) return {ok:false,error:j.error};
+      return {ok:true,result:j.result||{},file:j.file||''};
+    }
+    await new Promise(r=>setTimeout(r,700));
+  }
+}
+async function _bkpRun(job){
+  if(_bkpPolling) return;
+  _bkpPolling=true;
+  const token=++_bkpRunToken;
+  const res=await pollBackupOp(job.op,token);
+  if(token!==_bkpRunToken) return;
+  _bkpPolling=false;
+  if(!res.ok){
+    job.done=true; job.error=res.error; _bkpPersist();
+    document.getElementById('backupJobTitle').textContent='备份任务失败';
+    document.getElementById('backupJobStage').textContent=res.error;
+    document.getElementById('backupResult').textContent='操作失败：'+res.error;
+    if(!job.notified){ job.notified=true; _bkpPersist(); _bkpNotify('备份任务失败',res.error); }
+    return;
+  }
+  job.done=true; job.result=res.result; job.notified=true; _bkpPersist();
+  const isExport=job.kind==='export';
+  document.getElementById('backupJobTitle').textContent=isExport?'备份已完成':'恢复已完成';
+  document.getElementById('backupJobBar').style.width='100%';
+  document.getElementById('backupJobPct').textContent='100%';
+  document.getElementById('backupJobStage').textContent='已完成 · 已用时 '+_bkpElapsed();
+  if(isExport){
+    const r=job.result||{};
+    job.filename=r.filename||job.filename;
+    document.getElementById('backupDownloadBtn').style.display='inline-block';
+    document.getElementById('backupResult').textContent='备份已生成：'+(job.filename||'')+'，大小 '+((r.bytes||0)/1048576).toFixed(1)+' MB，SHA256：'+(r.sha256||'');
+    _bkpNotify('完整备份已完成','可点击「下载备份文件」保存到本地。');
+    loadBackupFiles();
+  }else{
+    const r=job.result||{};
+    document.getElementById('backupResult').textContent='恢复成功：写入 '+r.written+' 个文件，回滚点 '+r.rollback+'；请点击「🔁 重启系统」使恢复内容生效';
+    _bkpNotify('备份恢复已完成','请点击「重启系统」使恢复内容生效。');
+  }
+}
+function resumeBackupJob(){
+  if(!isAdmin()) return;
+  if(!_bkpJob){
+    try{ _bkpJob=JSON.parse(localStorage.getItem(BKP_JOB_KEY)||'null'); }catch(e){ _bkpJob=null; }
+  }
+  if(!_bkpJob){ loadBackupFiles(); return; }
+  _bkpStartedAt=Number(_bkpJob.started_at)||Date.now();
+  _bkpShow(_bkpJob.kind==='export'?'完整备份任务':'备份恢复任务','已恢复后台任务连接；可继续使用其它功能。');
+  if(_bkpJob.done){
+    const r=_bkpJob.result||{};
+    document.getElementById('backupJobTitle').textContent=_bkpJob.error?'备份任务失败':(_bkpJob.kind==='export'?'备份已完成':'恢复已完成');
+    document.getElementById('backupJobBar').style.width=_bkpJob.error?'0%':'100%';
+    document.getElementById('backupJobPct').textContent=_bkpJob.error?'—':'100%';
+    document.getElementById('backupJobStage').textContent=_bkpJob.error||'已完成';
+    if(!_bkpJob.error&&_bkpJob.kind==='export') document.getElementById('backupDownloadBtn').style.display='inline-block';
+    if(r.sha256) document.getElementById('backupResult').textContent=(r.filename?r.filename+' · ':'')+'备份大小 '+((r.bytes||0)/1048576).toFixed(1)+' MB，SHA256：'+r.sha256;
+  }else{
+    _bkpRun(_bkpJob);
+  }
+  loadBackupFiles();
+}
+async function exportBackup(){
+  if(_bkpActive()){ toast('已有备份任务在后台执行，请等待完成','info'); return; }
+  if(!confirm('导出完整备份？\n\n包含空间、配置、任务记录、模板与工程快照；模型密钥需单独导出。')) return;
+  try{
+    const j=await (await fetch('/api/backup/export',{method:'POST'})).json();
+    if(!j.ok){ toast(j.error?.message||j.error||'提交导出失败','error'); return; }
+    _bkpBegin(j.op,'export','');
+    _bkpRun(_bkpJob);
+  }catch(e){ toast('提交导出失败：'+e,'error'); }
+}
+function downloadBackupFile(name){
+  if(!name) return;
+  const a=document.createElement('a');
+  a.href='/api/backup/file-download?name='+encodeURIComponent(name);
+  a.download=name; document.body.appendChild(a); a.click(); a.remove();
+}
+function downloadBackup(){
+  if(!_bkpJob||!_bkpJob.done||_bkpJob.kind!=='export') return;
+  const n=_bkpJob.filename||(_bkpJob.result&&_bkpJob.result.filename)||'';
+  if(/^backup_full_[0-9a-f]{32}\.zip$/.test(n)){ downloadBackupFile(n); return; }
+  // 旧版任务或文件名缺失：改走 op 下载通道（同一服务进程内有效）
+  const a=document.createElement('a');
+  a.href='/api/backup/download?op='+encodeURIComponent(_bkpJob.op);
+  a.download=n||'LightFrame_Backup.zip'; document.body.appendChild(a); a.click(); a.remove();
+}
+async function loadBackupFiles(){
+  const box=document.getElementById('backupFileList'); if(!box) return;
+  box.innerHTML='<div class="hint">加载中…</div>';
+  try{
+    const j=await (await fetch('/api/backup/files?page='+backupFilesPage+'&page_size='+backupFilesPageSize)).json();
+    if(!j.ok){ box.innerHTML='<div class="hint">加载失败：'+esc(j.error||'未知错误')+'</div>'; return; }
+    backupFilesPage=j.page; backupFilesPages=j.pages;
+    document.getElementById('backupFilePageInfo').textContent='第 '+j.page+' / '+j.pages+' 页 · 共 '+j.total+' 个';
+    document.getElementById('backupFilePrev').disabled=j.page<=1;
+    document.getElementById('backupFileNext').disabled=j.page>=j.pages;
+    if(!j.items.length){ box.innerHTML='<div class="hint">暂无备份文件。</div>'; return; }
+    box.innerHTML=j.items.map(f=>'<div class="recycle-row">'+
+      '<span class="recycle-name" title="'+esc(f.name)+'">'+esc(f.name)+'</span>'+
+      '<span class="recycle-time">备份时间 '+esc(String(f.modified_at||'').replace('T',' '))+'</span>'+
+      '<span class="recycle-time">'+((Number(f.bytes)||0)/1048576).toFixed(1)+' MB</span>'+
+      '<button class="btn-ghost btn-sm" onclick="downloadBackupFile(\''+esc(f.name)+'\')">下载</button>'+
+      '<button class="btn-ghost btn-sm" onclick="deleteBackupToRecycle(\''+esc(f.name)+'\')" style="color:#e5484d">删除</button>'+
+      '</div>').join('');
+  }catch(e){ box.innerHTML='<div class="hint">加载失败：'+esc(String(e))+'</div>'; }
+}
+/* 删除只是移入回收站；彻底删除统一在「系统设置 → 回收站」里操作 */
+async function deleteBackupToRecycle(name){
+  if(!name) return;
+  if(!confirm('把该备份文件移入回收站？\n\n文件不会立即删除，可在「系统设置 → 回收站」恢复或彻底删除。')) return;
+  try{
+    const j=await (await fetch('/api/backup/files/recycle',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({name})})).json();
+    toast(j.ok?'已移入回收站':(j.error||'删除失败'),j.ok?'ok':'error');
+    await loadBackupFiles();
+    if(typeof loadRecycleList==='function') loadRecycleList();
+  }catch(e){ toast('删除失败：'+e,'error'); }
+}
+/* 恢复备份 / 导入密钥后一键重启系统：复用更新引擎的 detached 助手 + 自动拉起 */
+async function restartSystem(){
+  if(!confirm('重启系统？\n\n服务会短暂中断并自动拉起，页面会自动检测恢复。\n恢复备份 / 导入模型密钥后请执行此操作使其生效。')) return;
+  try{
+    const r=await fetch('/api/admin/system-restart',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:'{}'});
+    const j=await r.json();
+    if(!j.ok){ toast(j.message||'暂时无法重启','warning'); return; }
+    toast('系统正在重启，页面会自动检测恢复','ok');
+    watchRestartRecovery('系统已重启，页面已恢复连接');
+  }catch(e){ toast('请求失败，请稍后重试','warning'); }
+}
+function onBackupFilePageSize(){ backupFilesPageSize=parseInt(document.getElementById('backupFilePageSize').value)||10; backupFilesPage=1; loadBackupFiles(); }
+function changeBackupFilePage(d){ backupFilesPage=Math.max(1,Math.min(backupFilesPages,backupFilesPage+d)); loadBackupFiles(); }
+async function exportSecrets(){
+  if(!confirm('导出模型密钥文件？\n\n该文件含明文密钥，请妥善保管，不要随主备份传播。')) return;
+  try{
+    const r=await fetch('/api/backup/secrets');
+    if(!r.ok){ const j=await r.json().catch(()=>({})); toast(j.error||'导出失败','error'); return; }
+    _downloadBlob(await r.blob(),'LightFrame_Secrets.json');
+    toast('密钥文件已导出，请妥善保管','ok');
+  }catch(e){ toast('导出失败：'+e,'error'); }
+}
+async function restoreBackupFile(input){
+  const f=input.files&&input.files[0]; if(!f) return; input.value='';
+  if(_bkpActive()){ toast('已有备份任务在后台执行，请等待完成','info'); return; }
+  if(!confirm('⚠️ 从备份恢复 ⚠️\n\n将覆盖现有空间、配置、任务记录与模板。系统会自动生成回滚点，但建议先手动导出一份当前备份。\n\n恢复后需重启服务。确定继续？')) return;
+  _bkpShow('正在上传备份文件…','上传完成后自动在后台校验并恢复，可继续使用其它功能。');
+  document.getElementById('backupJobStage').textContent='正在上传，请稍候…';
+  try{
+    const fd=new FormData(); fd.append('file',f,f.name);
+    const j=await (await fetch('/api/backup/restore',{method:'POST',body:fd})).json();
+    if(!j.ok){ document.getElementById('backupJobBox').style.display='none'; document.getElementById('backupResult').textContent='恢复失败：'+(j.error||''); toast(j.error||'提交恢复失败','error'); return; }
+    _bkpBegin(j.op,'restore','');
+    _bkpRun(_bkpJob);
+  }catch(e){ document.getElementById('backupJobBox').style.display='none'; toast('恢复失败：'+e,'error'); }
+}
+async function importSecretsFile(input){
+  const f=input.files&&input.files[0]; if(!f) return; input.value='';
+  if(!confirm('导入模型密钥文件？将覆盖现有 config/secrets.json（会自动备份旧文件），重启后生效。')) return;
+  try{
+    const fd=new FormData(); fd.append('file',f,f.name);
+    const j=await (await fetch('/api/backup/secrets',{method:'POST',body:fd})).json();
+    toast(j.ok?'密钥已导入，请重启服务':(j.error||'导入失败'),j.ok?'ok':'error');
+  }catch(e){ toast('导入失败：'+e,'error'); }
+}
+
 function collectImage(){
   return {
     convert:{enabled:document.getElementById('conv_enabled').checked,
@@ -6454,7 +6901,8 @@ function ensureCard(tid){
   card.innerHTML = `
     <div class="task-line">
       <input type="checkbox" class="sel" id="sel-${tid}" onchange="onSelChange('${tid}', this.checked)">
-      <span class="task-id" title="任务ID: ${tid}">${label}</span>
+      <span class="task-id" title="${esc(label)}（任务ID: ${tid}）">${esc(label)}</span>
+      <button class="lnk star-btn" id="star-${tid}" onclick="toggleStar('${tid}')" title="星标：在成品库中快速找到该任务">☆</button>
       <span class="tag" id="tag-${tid}">准备中</span>
       <span class="task-count"><span class="tc-pre">共处理 </span><b id="cnt-${tid}">0</b><span class="tc-post"> 个文件</span></span>
       <span class="task-fail" id="fail-${tid}" style="display:none"></span>
@@ -6465,6 +6913,7 @@ function ensureCard(tid){
         <button class="lnk pv" id="prev-${tid}" onclick="previewTask('${tid}')" style="display:none" title="在线预览成品效果（随机 2 个样例）">预览</button>
         <button class="lnk retry" id="retry-${tid}" onclick="retryTask('${tid}')" style="display:none" title="沿用原素材与配置重新执行，无需重新设置">重试</button>
         <button class="lnk" id="act-${tid}" onclick="togglePause('${tid}')">暂停</button>
+        <button class="lnk" id="proj-${tid}" onclick="exportProject('${tid}')" style="display:none" title="导出工程包：配置+素材+脚本+配音+成品一起打包，可换机导入">工程包</button>
         <button class="lnk danger" onclick="deleteTask('${tid}')">删除</button>
       </span>
     </div>
@@ -6532,6 +6981,11 @@ function updateCard(t){
   // 有成品即可预览（本机与局域网通用，进行中也能预览已生成的部分）
   const pbtn=document.getElementById('prev-'+tid);
   if(pbtn) pbtn.style.display = ((t.outputs||[]).length>0 && !t._upload) ? '' : 'none';
+  // 星标 / 工程包按钮
+  const sbtn=document.getElementById('star-'+tid);
+  if(sbtn){ sbtn.textContent=t.starred?'★':'☆'; sbtn.className='lnk star-btn'+(t.starred?' starred':''); sbtn.title=t.starred?'取消星标':'加星标（成品库快速查找）'; }
+  const prbtn=document.getElementById('proj-'+tid);
+  if(prbtn) prbtn.style.display = (isDone && (t.outputs||[]).length>0 && !t._upload) ? '' : 'none';
   // 成品质检提示：黑段 / 字幕对齐方式（仅提示，不影响产物）
   updateQcBadge(t);
   // 共处理 X 张图：完成后取产物数，进行中取已处理数，排队中取总数
@@ -6933,7 +7387,12 @@ async function pollTasks(){
       }
       if(t.status==='done' && !handledDone.has(t.id)){
         handledDone.add(t.id);
-        if(!historicalIds.has(t.id)){ await onTaskDone(t); }
+        if(!historicalIds.has(t.id)){ await onTaskDone(t); browserNotify(t); }
+      }
+      // 失败任务：浏览器通知（去重，历史任务不弹）
+      if(t.status==='failed' && !handledFailed.has(t.id)){
+        handledFailed.add(t.id);
+        if(!historicalIds.has(t.id)){ browserNotify(t); }
       }
     }
     renderTasks();
@@ -6976,6 +7435,7 @@ function renderTasks(){
   syncSelAll();
   updateTaskFilterTag();
   renderQueueBar();
+  fillTplFilter();
 }
 
 /* ---------- 任务清除 / 删除 ---------- */
@@ -6988,15 +7448,159 @@ async function deleteTask(tid){
     await pollTasks(); return;
   }
   const t = allTasks.find(x=>x.id===tid);
-  const od = (t && t.out_dir) ? t.out_dir : '该任务的产物目录';
-  if(!confirm('确认删除该任务及其对应文件？\n\n'+od+'\n\n此操作不可恢复！')) return;
+  if(!confirm('将该任务移入回收站？\n\n产物会先移到回收站，可在任务面板「回收站」中恢复；确认无误后再彻底删除。')) return;
   try{
     const r=await fetch('/api/tasks/'+tid,{method:'DELETE'});
     const j=await r.json();
-    if(j.removed){ toast('已删除任务 '+tid+(j.deleted_files?' 及对应文件':'（无产物文件）'),'ok'); }
+    if(j.trashed){ toast('已将任务 '+tid+' 移入回收站（可恢复）','ok'); }
     else { toast('任务不存在','info'); }
     await pollTasks();
-  }catch(e){ alert('删除失败：'+e); }
+  }catch(e){ alert('移入回收站失败：'+e); }
+}
+
+/* ---------- 成品库：星标 / 回收站 / 工程包 ---------- */
+let libRecycleOpen=false;
+async function toggleStar(tid){
+  const t=allTasks.find(x=>x.id===tid); if(!t) return;
+  const next=!t.starred;
+  try{
+    await fetch('/api/tasks/'+encodeURIComponent(tid)+'/star',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({starred:next})});
+    t.starred=next; updateCard(t);
+    toast(next?'已加星标':'已取消星标','ok');
+  }catch(e){ toast('星标操作失败：'+e,'error'); }
+}
+async function importProjectFile(input){
+  const f=input.files&&input.files[0]; if(!f) return;
+  input.value='';
+  if(!confirm('从工程包导入？\n\n将校验文件完整性，并把其中的配置 / 素材 / 成品恢复到你的任务列表。')) return;
+  toast('正在校验并导入工程包…','info');
+  try{
+    const fd=new FormData(); fd.append('file',f,f.name);
+    const j=await (await fetch('/api/project/import',{method:'POST',body:fd})).json();
+    if(j.ok){ toast('工程导入成功，已恢复 '+j.outputs+' 个成品','ok'); await pollTasks(); }
+    else toast(j.error||'导入失败','error');
+  }catch(e){ toast('导入失败：'+e,'error'); }
+}
+async function exportProject(tid){
+  toast('正在打包工程，请稍候…','info');
+  try{
+    const r=await fetch('/api/project/'+encodeURIComponent(tid)+'/export');
+    const ct=r.headers.get('Content-Type')||'';
+    if(!r.ok || ct.indexOf('zip')<0){
+      const j=await r.json().catch(()=>({}));
+      toast(j.error||'导出失败：该任务无工程快照','error'); return;
+    }
+    const blob=await r.blob();
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+    a.download='LightFrame_Project_'+tid+'.zip'; document.body.appendChild(a); a.click();
+    URL.revokeObjectURL(a.href); a.remove();
+    toast('工程包已导出','ok');
+  }catch(e){ toast('导出失败：'+e,'error'); }
+}
+let recyclePage=1, recyclePageSize=10, recyclePages=1;
+let recycleRows=[], recycleSelected=new Set();
+function openRecyclePanel(){ switchTool('recycle'); }
+function closeRecyclePanel(){ switchTool('tasks'); }
+function _recycleKey(r){ return String(r.kind)+'::'+String(r.id); }
+function _recycleSyncBar(){
+  const boxes=[...document.querySelectorAll('#recycleList input[data-rkey]')];
+  const checked=boxes.filter(b=>b.checked).length;
+  const all=document.getElementById('recycleSelectAll');
+  if(all){ all.checked=boxes.length>0&&checked===boxes.length; all.indeterminate=checked>0&&checked<boxes.length; }
+  ['recycleBatchRestore','recycleBatchPurge'].forEach(id=>{
+    const el=document.getElementById(id); if(el) el.disabled=checked===0;
+  });
+}
+function toggleRecycleAll(on){
+  document.querySelectorAll('#recycleList input[data-rkey]').forEach(b=>{
+    b.checked=on;
+    if(on) recycleSelected.add(b.dataset.rkey); else recycleSelected.delete(b.dataset.rkey);
+  });
+  _recycleSyncBar();
+}
+function toggleRecycleItem(el){
+  if(el.checked) recycleSelected.add(el.dataset.rkey); else recycleSelected.delete(el.dataset.rkey);
+  _recycleSyncBar();
+}
+/* 只提交当前页仍存在的选中项，避免翻页后把隐藏条目一起误操作 */
+function _recyclePickedItems(){
+  const keys=new Set(recycleSelected);
+  return recycleRows.filter(r=>keys.has(_recycleKey(r))).map(r=>({kind:r.kind,id:r.id}));
+}
+async function loadRecycleList(){
+  const box=document.getElementById('recycleList'); if(!box) return;
+  box.innerHTML='<div class="hint">加载中…</div>';
+  try{
+    const j=await (await fetch('/api/recycle?page='+recyclePage+'&page_size='+recyclePageSize)).json();
+    recycleRows=Array.isArray(j)?j:(j.items||[]);
+    if(!Array.isArray(j)){
+      recyclePage=j.page||1; recyclePages=j.pages||1;
+      document.getElementById('recyclePageInfo').textContent='第 '+recyclePage+' / '+recyclePages+' 页 · 共 '+(j.total||0)+' 条';
+      document.getElementById('recyclePrev').disabled=recyclePage<=1;
+      document.getElementById('recycleNext').disabled=recyclePage>=recyclePages;
+    }
+    const visible=new Set(recycleRows.map(_recycleKey));
+    recycleSelected=new Set([...recycleSelected].filter(k=>visible.has(k)));
+    if(!recycleRows.length){ box.innerHTML='<div class="hint">回收站为空。删除的任务成品与备份文件会先放到这里，可恢复或彻底删除。</div>'; _recycleSyncBar(); return; }
+    box.innerHTML=recycleRows.map(r=>{
+      const k=_recycleKey(r), on=recycleSelected.has(k)?' checked':'';
+      const tag='<span class="recycle-time" style="border:1px solid var(--line);border-radius:6px;padding:1px 6px">'+esc(r.type_label||'')+'</span>';
+      const when=esc(String(r.deleted_at||'').slice(0,16).replace('T',' '));
+      const extra=r.modified_at?' · 备份 '+esc(String(r.modified_at).slice(0,16).replace('T',' ')):'';
+      return '<div class="recycle-row">'+
+        '<input type="checkbox" data-rkey="'+esc(k)+'"'+on+' onchange="toggleRecycleItem(this)" style="width:15px;height:15px;flex:none">'+
+        tag+
+        '<span class="recycle-name" title="'+esc(String(r.label||r.id))+'">'+esc(String(r.label||r.id))+'</span>'+
+        '<span class="recycle-time">'+when+extra+'</span>'+
+        '<button class="btn-ghost btn-sm" onclick="restoreRecycle(\''+esc(r.kind)+'\',\''+esc(r.id)+'\')">恢复</button>'+
+        '<button class="btn-ghost btn-sm" onclick="purgeRecycle(\''+esc(r.kind)+'\',\''+esc(r.id)+'\')" style="color:#e5484d">彻底删除</button>'+
+        '</div>';
+    }).join('');
+    _recycleSyncBar();
+  }catch(e){ box.innerHTML='<div class="hint">加载失败：'+esc(String(e))+'</div>'; }
+}
+function onRecyclePageSize(){ recyclePageSize=parseInt(document.getElementById('recyclePageSize').value)||10; recyclePage=1; loadRecycleList(); }
+function changeRecyclePage(d){ recyclePage=Math.max(1,Math.min(recyclePages,recyclePage+d)); loadRecycleList(); }
+/* 单条与批量共用同一后端接口，语义完全一致（按 owner_id 逐条校验） */
+async function _recycleBatch(action,items,confirmMsg){
+  if(confirmMsg&&!confirm(confirmMsg)) return false;
+  try{
+    const j=await (await fetch('/api/recycle/'+action,{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({items})})).json();
+    if(!j.ok){ toast(j.error||'操作失败','error'); return false; }
+    const n=action==='restore'?(j.restored||0):(j.purged||0);
+    toast('已'+(action==='restore'?'恢复':'彻底删除')+' '+n+' 项'+
+      (j.failed&&j.failed.length?'，'+j.failed.length+' 项失败':''),'ok');
+    recycleSelected.clear();
+    await loadRecycleList(); await pollTasks();
+    if(typeof isAdmin==='function'&&isAdmin()&&typeof loadBackupFiles==='function') loadBackupFiles();
+    return true;
+  }catch(e){ toast('操作失败：'+e,'error'); return false; }
+}
+async function restoreRecycle(kind,id){ await _recycleBatch('restore',[{kind,id}],''); }
+async function purgeRecycle(kind,id){ await _recycleBatch('purge',[{kind,id}],'彻底删除该条目及对应文件？此操作不可恢复！'); }
+async function batchRestoreRecycle(){
+  const items=_recyclePickedItems();
+  if(!items.length){ toast('请先勾选要恢复的条目','info'); return; }
+  await _recycleBatch('restore',items,'批量恢复选中的 '+items.length+' 项？');
+}
+async function batchPurgeRecycle(){
+  const items=_recyclePickedItems();
+  if(!items.length){ toast('请先勾选要彻底删除的条目','info'); return; }
+  await _recycleBatch('purge',items,'⚠️ 彻底删除选中的 '+items.length+' 项？\n\n此操作不可恢复！');
+}
+async function cleanupRecycle(){
+  const days=parseInt(document.getElementById('recycleDays')?.value||'30',10);
+  const label=days<=0?'全部':('超过 '+days+' 天');
+  if(!confirm('清理回收站中'+label+'的条目及文件？此操作不可恢复！')) return;
+  try{
+    const j=await (await fetch('/api/recycle/cleanup',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({days})})).json();
+    toast('已清理 '+j.removed+' 个任务、'+(j.backup_removed||0)+' 个备份文件、'+j.files+' 个文件','ok');
+    await loadRecycleList(); await pollTasks();
+    if(typeof isAdmin==='function'&&isAdmin()&&typeof loadBackupFiles==='function') loadBackupFiles();
+  }catch(e){ toast('清理失败：'+e,'error'); }
 }
 
 // 批量清除：仅清除选中的任务记录，产物文件保留在磁盘
@@ -7018,13 +7622,13 @@ async function batchDelete(){
   dropSelectedUploads();
   const ids=[...selectedIds];
   if(!ids.length){ toast('请先勾选要删除的任务（可单张或多张）','info'); return; }
-  if(!confirm('⚠️ 删除确认 ⚠️\n\n将永久删除选中的 '+ids.length+' 个任务的产物图片文件及任务记录。\n\n此操作不可恢复！\n\n确定继续？')) return;
+  if(!confirm('将选中的 '+ids.length+' 个任务移入回收站？\n\n产物会先移到回收站，可恢复；确认无误后可在回收站彻底删除。')) return;
   try{
     const r=await fetch('/api/tasks/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(ids)});
     const j=await r.json();
-    toast('已删除 '+j.removed+' 个任务，共 '+j.deleted_files+' 个文件','ok');
+    toast('已将 '+j.trashed+' 个任务移入回收站（可恢复）','ok');
     await pollTasks();
-  }catch(e){ alert('批量删除失败：'+e); }
+  }catch(e){ alert('移入回收站失败：'+e); }
 }
 
 /* 打包下载：勾选了按勾选打包，未勾选则确认后打包全部 */
@@ -7081,6 +7685,7 @@ async function restoreTasks(){
       const r=await fetch('/api/tasks'); const list=await r.json();
       for(const t of list){
         if(t.status==='done' || t.status==='cancelled'){ historicalIds.add(t.id); handledDone.add(t.id); }
+        if(t.status==='failed'){ historicalIds.add(t.id); handledFailed.add(t.id); }
       }
       allTasks = list.slice().reverse();
     }catch(e){}
@@ -8342,6 +8947,7 @@ async function afterLogin(j){
   applyAuthUI();
   await loadConfig();
   await restoreTasks();
+  if(isAdmin()) resumeBackupJob();
   await refreshAllTemplateViews();
   openTasksPanel('', false);    // 退出账户后重新登录，统一从「任务管理」开始
   toast('欢迎回来，'+currentUser.username,'ok');
@@ -8385,7 +8991,8 @@ async function doLogin(){
 async function doLogout(){
   await apiJSON('/api/auth/logout',{});
   currentUser={id:'',username:'',role:'guest',must_change_password:false};
-  allTasks=[]; selectedIds.clear(); handledDone.clear(); historicalIds.clear();
+  allTasks=[]; selectedIds.clear(); handledDone.clear(); handledFailed.clear(); historicalIds.clear();
+  _bkpRunToken++; _bkpPolling=false; _bkpJob=null; _bkpPersist();
   document.getElementById('authOverlay').style.display='none';
   applyAuthUI(); await loadConfig(); renderTasks();
   clearLastView();              // 退出登录清除位置记忆；重登录后由 afterLogin 定位任务管理
@@ -8503,9 +9110,12 @@ function applyAuthUI(){
   if(guest){
     const act=document.querySelector('#menu button.active');
     const t=act ? act.dataset.tool : '';
-    if(!act || ['general','ai','users'].includes(t) || act.dataset.taskfilter || !document.getElementById('panel-'+t)){
+    if(!act || ['general','ai','users','recycle','backup'].includes(t) || act.dataset.taskfilter || !document.getElementById('panel-'+t)){
       activateTool('convert', false, true);   // 游客兜底切换不写入位置记录
     }
+  }else if(!admin){
+    const act=document.querySelector('#menu button.active');
+    if(act && act.dataset.tool==='backup') activateTool('users', false, true);
   }
   // 动态渲染的创建器也按角色隐藏（CSS 规则对后续渲染同样生效）
   let st=document.getElementById('authStyle');
@@ -8530,6 +9140,7 @@ async function bootstrap(){
   await refreshAllTemplateViews();
   loadVideoPresets();           // 合成预设：登录后按当前用户加载（游客自动跳过）
   restoreLastView();            // 刷新后回到上次操作的位置（不再固定跳「格式转换」）
+  if(isAdmin()) resumeBackupJob(); // 刷新后重新连接仍在后台执行的备份任务
   if(!menuStateLoaded) applyMenuGroups(null);  // 首次使用：视图恢复后只展开「当前所在分组」
   loadDevContact();            // 开发者微信联系方式（公开只读，游客也能看）
   loadUpdateStatus(false);     // 按检查周期自动核对版本（异步、不阻塞首屏；有新版本时点亮菜单红点）

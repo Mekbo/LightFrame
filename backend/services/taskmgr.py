@@ -194,6 +194,10 @@ class TaskManager:
                         t.setdefault("owner_id", "")
                         t.setdefault("download_count", 0)
                         t.setdefault("seq", 0)
+                        # 成品库字段（旧任务兼容默认值）
+                        t.setdefault("starred", False)
+                        t.setdefault("deleted_at", "")
+                        t.setdefault("template_id", "")
                         self.tasks[tid] = t
         except Exception:
             pass
@@ -223,8 +227,69 @@ class TaskManager:
                 "processed": 0, "percent": 0, "status": "pending",
                 "stage": "准备中", "log": "", "outputs": [],
                 "started_at": None,   # 进入 running 时记录开始时间（前端据此估算剩余倒计时）
+                # 成品库字段：星标 / 软删除时间 / 生成时所用模板 id（供反查）
+                "starred": False, "deleted_at": "", "template_id": "",
             }
             self.persist()
+
+    def tag(self, tid, template_id=""):
+        """记录任务所用模板 id（供成品库按模板反查）。"""
+        with self._lock:
+            t = self.tasks.get(tid)
+            if t and template_id:
+                t["template_id"] = str(template_id)
+                self.persist()
+
+    def star(self, tid, value: bool) -> bool:
+        with self._lock:
+            t = self.tasks.get(tid)
+            if not t:
+                return False
+            t["starred"] = bool(value)
+            self.persist()
+            return True
+
+    def soft_delete(self, tid, deleted_at: str) -> bool:
+        """软删除：只标记 deleted_at，产物由调用方移入回收站目录。"""
+        with self._lock:
+            t = self.tasks.get(tid)
+            if not t:
+                return False
+            t["deleted_at"] = str(deleted_at)
+            self.persist()
+            return True
+
+    def restore_task(self, tid, out_dir: str) -> bool:
+        """恢复：清除 deleted_at 并把 out_dir 指向原路径（或新路径）。"""
+        with self._lock:
+            t = self.tasks.get(tid)
+            if not t:
+                return False
+            t["deleted_at"] = ""
+            if out_dir:
+                t["out_dir"] = str(out_dir)
+            self.persist()
+            return True
+
+    def library_rows(self, include_deleted: bool = False,
+                     starred_only: bool = False, template_id: str = ""):
+        """成品库视图：默认排除回收站条目，支持星标 / 模板筛选。"""
+        with self._lock:
+            rows = [dict(t) for t in self.tasks.values()
+                    if t.get("status") in self.FINAL_STATES]
+        out = []
+        for t in rows:
+            deleted = bool(t.get("deleted_at"))
+            if (not include_deleted) and deleted:
+                continue
+            if include_deleted and not deleted:
+                continue
+            if starred_only and not t.get("starred"):
+                continue
+            if template_id and str(t.get("template_id") or "") != str(template_id):
+                continue
+            out.append(t)
+        return out
 
     def renumber(self, tid):
         """重试 / 继续时重新发号：排到队尾，不抢占之前提交的任务。"""
@@ -319,6 +384,7 @@ class TaskManager:
 
     def progress(self, tid, **kw):
         dirty_uid = None
+        final_snapshot = None
         with self._lock:
             t = self.tasks.get(tid)
             if not t:
@@ -331,6 +397,8 @@ class TaskManager:
                 self.persist()
                 # 任务终态（产物已写盘）：标记该用户空间用量待重扫
                 dirty_uid = t.get("owner_id") or None
+                # 终态快照供 webhook 使用；发送必须在锁外，避免阻塞任务线程
+                final_snapshot = (str(t.get("status") or ""), dict(t))
         if dirty_uid:
             # 下次查询用量时重扫一次自愈，避免每次 info 都全盘扫描
             try:
@@ -338,3 +406,19 @@ class TaskManager:
                 _space_svc.mark_dirty(dirty_uid)
             except Exception:
                 pass
+        if final_snapshot:
+            status, snap = final_snapshot
+            # webhook 通知：终态只触发一次（由调用方在状态真正变化时调用 progress）
+            try:
+                from . import notify as _notify
+                _notify.dispatch(status, snap)
+            except Exception:
+                pass
+            # 工程快照：done / failed 都保留上下文（失败供断点续做，成功供换机迁移）
+            if status in ("done", "failed") and tid in self.jobs:
+                try:
+                    from . import project as _project
+                    _project.capture(tid, snap.get("owner_id") or "",
+                                     snap.get("kind") or "", snap, self.jobs.get(tid) or {})
+                except Exception:
+                    pass

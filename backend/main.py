@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import uuid
 import zipfile
 from datetime import datetime
@@ -43,6 +44,10 @@ from .services import material as mat_svc
 from .services import presets as preset_svc
 from .services import retry_store as retry_svc
 from .services import image_gen as image_gen_svc
+from .services import notify as notify_svc
+from .services import library as library_svc
+from .services import project as project_svc
+from .services import backup as backup_svc
 from .api.ai import ai_service as ai_svc
 from .services.taskmgr import TaskManager
 
@@ -139,7 +144,23 @@ _startup_cfg = load_config()
 mgr.semaphore.configure_sync(_startup_cfg.get("concurrency", 2),
                              _startup_cfg.get("max_concurrency", 5))
 # 增量补丁包：注入队列忙闲探针并启动空闲自动安装/重启守护
-updater_svc.set_idle_probe(lambda: mgr.semaphore.snapshot())
+def _idle_snapshot():
+    """忙闲探针：任务队列 + 备份导出/恢复后台操作。
+
+    备份跑在独立线程、不进任务队列；若不计入，更新守护会在备份途中
+    判定「空闲」自动重启，把备份进程整个杀掉（表现：中途退出、无原因）。
+    """
+    snap = dict(mgr.semaphore.snapshot())
+    try:
+        running = backup_svc.running_count()
+        if running:
+            snap["active"] = int(snap.get("active") or 0) + running
+    except Exception:
+        pass
+    return snap
+
+
+updater_svc.set_idle_probe(_idle_snapshot)
 updater_svc.start_daemon()
 
 # 重启恢复：若上次是「正在重启」状态，说明服务已成功拉起，收敛为完成
@@ -516,6 +537,16 @@ def update_restart(payload: dict = Body(default={})):
     return updater_svc.request_restart(force=bool((payload or {}).get("force")))
 
 
+@app.post("/api/admin/system-restart")
+def system_restart(request: Request, payload: dict = Body(default={})):
+    """系统设置 → 备份/恢复 → 重启系统：恢复备份 / 导入密钥后手动重启服务。
+
+    与更新无关，不要求 pending_restart；忙时拒绝以免杀掉任务或备份线程。
+    """
+    auth.audit(cu(request), "system.restart", "from=backup-panel")
+    return updater_svc.restart_system(force=bool((payload or {}).get("force")))
+
+
 @app.post("/api/admin/update-rollback")
 def update_rollback():
     """回滚到补丁安装前的程序文件（需重启生效）。"""
@@ -609,10 +640,15 @@ def _task_created_at(t: dict) -> str:
 
 
 @app.get("/api/tasks")
-def list_tasks(request: Request):
+def list_tasks(request: Request, starred: int = 0, template_id: str = ""):
     # 管理员见全部（含 legacy），普通用户仅见自己 owner_id 的任务
     user = cu(request)
     tasks = visible_tasks(user)
+    # 成品库筛选：默认排除回收站条目；starred=1 只看星标；template_id 按模板反查
+    tasks = [t for t in tasks
+             if not t.get("deleted_at")
+             and (not starred or t.get("starred"))
+             and (not template_id or str(t.get("template_id") or "") == str(template_id))]
     snap = mgr.semaphore.snapshot()
     # 全局 FIFO 顺序（按提交序号），据此给出「前面有几位在排队」
     pending = mgr.queue_overview()
@@ -1023,22 +1059,270 @@ async def _run_reburn_job(tid: str):
 
 @app.delete("/api/tasks/{tid}")
 def delete_task(tid: str, request: Request):
-    """删除单个任务：移除任务记录并彻底删除其产物文件（删除前前端需二次确认）。"""
+    """软删除：产物目录移入回收站、任务记录保留（可从回收站恢复）。
+
+    彻底删除请用 DELETE /api/tasks/{tid}/recycle。这样误删可恢复，
+    批量产出多了以后也不会因为一次误点而永久丢失成品。
+    """
     t = owned_task(tid, request)
     if not t:
         return fail("FORBIDDEN", "无权操作该任务")
-    od = t.get("out_dir")
-    deleted = False
-    if od and path_allowed(od, cu(request)):
-        p = Path(od)
-        if p.exists():
-            try:
-                shutil.rmtree(p, ignore_errors=True)
-                deleted = True
-            except Exception:
-                pass
+    user = cu(request)
+    uid = user.get("id") or ""
+    od = t.get("out_dir") or ""
+    now = datetime.now().isoformat(timespec="seconds")
+    moved = False
+    if od and path_allowed(od, user):
+        moved, _target = library_svc.move_to_recycle(od, uid, tid)
+        if moved:
+            library_svc.write_recycle_meta(uid, tid, now, od)
+    mgr.soft_delete(tid, now)
+    space_svc.mark_dirty(uid)
+    auth.audit(user, "task.soft_delete", f"tid={tid},moved={moved}")
+    return {"ok": True, "trashed": True, "moved_files": moved,
+            "removed": False, "out_dir": od}
+
+
+# ---------------- 成品库：星标 / 回收站 / 按模板反查 ----------------
+
+@app.post("/api/tasks/{tid}/star")
+def star_task(tid: str, request: Request, starred: bool = Body(default=True)):
+    if not owned_task(tid, request):
+        return fail("FORBIDDEN", "无权操作该任务")
+    return {"ok": True, "starred": mgr.star(tid, bool(starred))}
+
+
+@app.get("/api/tasks/recycle")
+def list_recycle(request: Request, page: int = 1, page_size: int = 10):
+    """回收站列表（分页）：仅当前用户可见的软删除任务（管理员见全部）。"""
+    user = cu(request)
+    rows = mgr.library_rows(include_deleted=True)
+    allowed = {t["id"] for t in visible_tasks(user)}
+    items = [dict(t, _task_created_at=_task_created_at(t))
+             for t in rows if t.get("id") in allowed]
+    items.sort(key=lambda t: str(t.get("deleted_at") or ""), reverse=True)
+    page = max(1, int(page or 1))
+    page_size = max(5, min(50, int(page_size or 10)))
+    total = len(items)
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = min(page, pages)
+    start = (page - 1) * page_size
+    return {"ok": True, "items": items[start:start + page_size],
+            "page": page, "page_size": page_size, "total": total, "pages": pages}
+
+
+@app.post("/api/tasks/{tid}/restore")
+def restore_task_from_recycle(tid: str, request: Request):
+    """从回收站恢复：产物目录移回原位置，任务重新出现在普通列表。"""
+    t = owned_task(tid, request)
+    if not t:
+        return fail("FORBIDDEN", "无权操作该任务")
+    if not t.get("deleted_at"):
+        return {"ok": False, "error": "该任务不在回收站"}
+    user = cu(request)
+    original = ""
+    try:
+        meta = json.loads((library_svc.recycle_dir(user.get("id") or "", tid)
+                           / "_recycle_meta.json").read_text(encoding="utf-8"))
+        original = str(meta.get("out_dir") or "")
+    except Exception:
+        original = t.get("out_dir") or ""
+    moved = False
+    if original and path_allowed(original, user):
+        moved, _final = library_svc.restore_from_recycle(
+            user.get("id") or "", tid, original)
+    mgr.restore_task(tid, original if moved else "")
+    space_svc.mark_dirty(user.get("id") or "")
+    auth.audit(user, "task.restore", f"tid={tid},moved={moved}")
+    return {"ok": True, "restored": True, "moved_files": moved, "out_dir": original}
+
+
+@app.delete("/api/tasks/{tid}/recycle")
+def purge_task_from_recycle(tid: str, request: Request):
+    """彻底删除回收站中的任务：不可恢复，需前端二次确认。"""
+    t = owned_task(tid, request)
+    if not t:
+        return fail("FORBIDDEN", "无权操作该任务")
+    if not t.get("deleted_at"):
+        return {"ok": False, "error": "该任务不在回收站，请先移入回收站"}
+    user = cu(request)
+    files = library_svc.purge_recycle(user.get("id") or "", tid)
     mgr.remove(tid)
-    return {"ok": True, "removed": True, "deleted_files": deleted, "out_dir": od}
+    retry_svc.remove(tid)
+    project_svc.remove(user.get("id") or "", tid)
+    space_svc.mark_dirty(user.get("id") or "")
+    auth.audit(user, "task.purge", f"tid={tid},files={files}")
+    return {"ok": True, "purged": True, "files": files}
+
+
+@app.post("/api/tasks/recycle/cleanup")
+def cleanup_recycle(request: Request, days: int = Body(default=-1)):
+    """手动清理回收站：按配置的保留天数（days=-1 时读取配置），days=0 清空全部。"""
+    user = cu(request)
+    uid = user.get("id") or ""
+    if days < 0:
+        days = int(notify_svc.settings().get("trash_keep_days") or 30)
+    removed_tids, files = library_svc.cleanup(days)
+    removed = 0
+    allowed = {t["id"] for t in visible_tasks(user)}
+    for tid in removed_tids:
+        if tid in allowed and mgr.tasks.get(tid, {}).get("deleted_at"):
+            mgr.remove(tid)
+            retry_svc.remove(tid)
+            project_svc.remove(uid, tid)
+            removed += 1
+    space_svc.mark_dirty(uid)
+    auth.audit(user, "task.recycle_cleanup", f"days={days},tasks={removed},files={files}")
+    return {"ok": True, "removed": removed, "files": files, "days": days}
+
+
+# ---------------- 统一回收站：任务成品 + 备份文件（分页 / 批量恢复 / 批量彻底删除） ----------------
+
+def _recycle_task_rows(user: dict) -> list[dict]:
+    """回收站里的任务成品条目，按 owner_id 精确过滤（管理员见全部）。"""
+    allowed = {t["id"] for t in visible_tasks(user)}
+    out = []
+    for t in mgr.library_rows(include_deleted=True):
+        tid = t.get("id")
+        if not tid or tid not in allowed or not t.get("deleted_at"):
+            continue
+        out.append({
+            "kind": "task", "id": tid,
+            "label": str(t.get("label") or tid),
+            "type_label": "任务成品",
+            "deleted_at": str(t.get("deleted_at") or ""),
+            "modified_at": "", "bytes": 0, "md5": "",
+        })
+    return out
+
+
+def _restore_task_by_user(tid: str, user: dict) -> bool:
+    """恢复单个任务：与 /api/tasks/{tid}/restore 完全同一套语义。"""
+    t = mgr.tasks.get(tid)
+    if not t or not policy.owns(t, user) or not t.get("deleted_at"):
+        return False
+    uid = user.get("id") or ""
+    original = ""
+    try:
+        meta = json.loads((library_svc.recycle_dir(uid, tid)
+                           / "_recycle_meta.json").read_text(encoding="utf-8"))
+        original = str(meta.get("out_dir") or "")
+    except Exception:
+        original = t.get("out_dir") or ""
+    moved = False
+    if original and path_allowed(original, user):
+        moved, _final = library_svc.restore_from_recycle(uid, tid, original)
+    mgr.restore_task(tid, original if moved else "")
+    return True
+
+
+def _purge_task_by_user(tid: str, user: dict) -> bool:
+    """彻底删除单个任务：与 DELETE /api/tasks/{tid}/recycle 同一套语义。"""
+    t = mgr.tasks.get(tid)
+    if not t or not policy.owns(t, user) or not t.get("deleted_at"):
+        return False
+    uid = user.get("id") or ""
+    library_svc.purge_recycle(uid, tid)
+    mgr.remove(tid)
+    retry_svc.remove(tid)
+    project_svc.remove(uid, tid)
+    return True
+
+
+def _recycle_pages(items: list, page: int, page_size: int) -> dict:
+    page = max(1, int(page or 1))
+    page_size = max(5, min(50, int(page_size or 10)))
+    total = len(items)
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = min(page, pages)
+    start = (page - 1) * page_size
+    return {"items": items[start:start + page_size],
+            "page": page, "page_size": page_size, "total": total, "pages": pages}
+
+
+@app.get("/api/recycle")
+def list_unified_recycle(request: Request, page: int = 1, page_size: int = 10):
+    """同一个回收站：任务成品 + 备份文件合并分页（备份文件条目仅管理员可见）。"""
+    user = cu(request)
+    items = _recycle_task_rows(user)
+    if user.get("role") == "admin":
+        items.extend(backup_svc.list_backup_recycle())
+    items.sort(key=lambda x: x.get("deleted_at") or "", reverse=True)
+    return {"ok": True, **_recycle_pages(items, page, page_size)}
+
+
+def _batch_items(payload) -> list[dict]:
+    raw = (payload or {}).get("items") or []
+    return [x for x in raw if isinstance(x, dict)][:200]   # 单次上限，防误操作放大
+
+
+@app.post("/api/recycle/restore")
+def restore_recycle_batch(request: Request, payload: dict = Body(default={})):
+    """批量恢复（任务 / 备份文件混选）；逐条按 owner_id 校验，失败项单独列出。"""
+    user = cu(request)
+    restored, failed = 0, []
+    for it in _batch_items(payload):
+        kind, rid = str(it.get("kind") or ""), str(it.get("id") or "")
+        ok = False
+        if kind == "task":
+            ok = _restore_task_by_user(rid, user)
+        elif kind == "backup" and user.get("role") == "admin":
+            ok = bool(backup_svc.restore_backup_file(rid))
+        if ok:
+            restored += 1
+        else:
+            failed.append({"kind": kind, "id": rid})
+    space_svc.mark_dirty(user.get("id") or "")
+    auth.audit(user, "recycle.batch_restore", f"restored={restored},failed={len(failed)}")
+    return {"ok": True, "restored": restored, "failed": failed}
+
+
+@app.post("/api/recycle/purge")
+def purge_recycle_batch(request: Request, payload: dict = Body(default={})):
+    """批量彻底删除（不可恢复）；备份文件类条目仅管理员可删。"""
+    user = cu(request)
+    purged, failed = 0, []
+    for it in _batch_items(payload):
+        kind, rid = str(it.get("kind") or ""), str(it.get("id") or "")
+        ok = False
+        if kind == "task":
+            ok = _purge_task_by_user(rid, user)
+        elif kind == "backup" and user.get("role") == "admin":
+            ok = bool(backup_svc.purge_backup_file(rid))
+        if ok:
+            purged += 1
+        else:
+            failed.append({"kind": kind, "id": rid})
+    space_svc.mark_dirty(user.get("id") or "")
+    auth.audit(user, "recycle.batch_purge", f"purged={purged},failed={len(failed)}")
+    return {"ok": True, "purged": purged, "failed": failed}
+
+
+@app.post("/api/recycle/cleanup")
+def cleanup_unified_recycle(request: Request, payload: dict = Body(default={})):
+    """按保留天数清理两类回收站条目；days=-1 读取配置，days=0 清空全部。"""
+    user = cu(request)
+    uid = user.get("id") or ""
+    raw_days = (payload or {}).get("days")
+    days = int(raw_days) if raw_days is not None else -1
+    if days < 0:
+        days = int(notify_svc.settings().get("trash_keep_days") or 30)
+    removed_tids, files = library_svc.cleanup(days)
+    allowed = {t["id"] for t in visible_tasks(user)}
+    removed = 0
+    for tid in removed_tids:
+        if tid in allowed and mgr.tasks.get(tid, {}).get("deleted_at"):
+            mgr.remove(tid)
+            retry_svc.remove(tid)
+            project_svc.remove(uid, tid)
+            removed += 1
+    backup_removed = (backup_svc.cleanup_backup_recycle(days)
+                      if user.get("role") == "admin" else 0)
+    space_svc.mark_dirty(uid)
+    auth.audit(user, "recycle.cleanup",
+               f"days={days},tasks={removed},backups={backup_removed},files={files}")
+    return {"ok": True, "removed": removed, "backup_removed": backup_removed,
+            "files": files, "days": days}
 
 
 @app.post("/api/tasks/{tid}/open-folder")
@@ -1118,31 +1402,29 @@ def clear_tasks(request: Request, ids: Optional[list] = Body(default=None)):
 
 @app.post("/api/tasks/delete")
 def delete_tasks(request: Request, ids: Optional[list] = Body(default=None)):
-    """批量删除：删除选中任务及其产物目录（单张或多张），删除前前端需确认。"""
+    """批量软删除：产物移入回收站，可恢复；彻底删除请用回收站的清除操作。"""
     if not ids:
-        return {"ok": True, "removed": 0, "deleted_files": 0}
+        return {"ok": True, "trashed": 0}
     if any(not owned_task(str(tid), request) for tid in ids):
         return fail("FORBIDDEN", "包含无权操作的任务")
     user = cu(request)
-    removed = 0
-    deleted_files = 0
+    uid = user.get("id") or ""
+    now = datetime.now().isoformat(timespec="seconds")
+    trashed = 0
     for tid in ids:
-        t = mgr.tasks.get(str(tid))
-        od = (t or {}).get("out_dir")
+        tid = str(tid)
+        t = mgr.tasks.get(tid)
+        od = (t or {}).get("out_dir") or ""
         if od and path_allowed(od, user):
-            p = Path(od)
-            if p.exists():
-                for root, dirs, files in os.walk(str(p)):
-                    deleted_files += len(files)
-                shutil.rmtree(str(p), ignore_errors=True)
-        if str(tid) in mgr.tasks:
-            mgr.remove(str(tid))
-            removed += 1
-        retry_svc.remove(str(tid))
-    mgr.persist()
-    space_svc.mark_dirty(user.get("id") or "")   # 产物已删，用量待重扫
-    auth.audit(user, "file.delete_batch", f"count={removed}")
-    return {"ok": True, "removed": removed, "deleted_files": deleted_files}
+            moved, _ = library_svc.move_to_recycle(od, uid, tid)
+            if moved:
+                library_svc.write_recycle_meta(uid, tid, now, od)
+        if t:
+            mgr.soft_delete(tid, now)
+            trashed += 1
+    space_svc.mark_dirty(uid)   # 产物已移走，用量待重扫
+    auth.audit(user, "file.soft_delete_batch", f"count={trashed}")
+    return {"ok": True, "trashed": trashed}
 
 
 # ---------------- 字体 / 文字模板 ----------------
@@ -1605,6 +1887,10 @@ async def create_image_task(request: Request,
     mgr.register(tid, kind="image", total=len(items),
                  out_dir=str(target), owner_id=uid)
     mgr.tasks[tid]["label"] = build_op_label(cfg)
+    # 成品库：记录所用文字模板 id，供「按模板反查」
+    _img_text_tpl = str(((cfg.get("image") or {}).get("text") or {}).get("template_id") or "")
+    if _img_text_tpl:
+        mgr.tag(tid, _img_text_tpl)
     asyncio.create_task(run_image_task(tid, items, cfg, str(target)))
     return {"task_id": tid, "total": len(items), "out_dir": str(target)}
 
@@ -1932,6 +2218,9 @@ async def create_video_task(request: Request,
     mgr.register(tid, kind="video", total=len(items),
                  out_dir=str(target), owner_id=uid)
     mgr.tasks[tid]["label"] = build_video_op_label(cfg, len(items))
+    _vid_tpl_id = str((cfg.get("video") or {}).get("template_id") or "")
+    if _vid_tpl_id:
+        mgr.tag(tid, _vid_tpl_id)
     asyncio.create_task(run_video_task(tid, items, cfg, str(target),
                                        cover_items, script_items,
                                        voice_items, bgm_items, user=user))
@@ -2412,3 +2701,336 @@ def get_output(name: str, request: Request, tid: str = ""):
         if p.exists():
             return FileResponse(str(p))
     return {"error": "not found"}
+
+
+# ==================== 第 2 梯队：通知 / 工程包 / 备份 ====================
+
+# ---------------- 任务完成通知配置 ----------------
+
+@app.get("/api/notify/config")
+def get_notify_config(request: Request):
+    """通知设置：普通用户读浏览器开关 / 事件，webhook 地址与密钥仅管理员可见。"""
+    user = cu(request)
+    s = notify_svc.public_settings()
+    if user.get("role") != "admin":
+        for k in ("webhook_url", "webhook_secret", "webhook_timeout"):
+            s.pop(k, None)
+    return {"ok": True, "settings": s}
+
+
+@app.post("/api/notify/config")
+def set_notify_config(request: Request, payload: dict = Body(default={})):
+    """仅管理员可写：把 notify 段写入全局 config.json（个人设置不受影响）。"""
+    user = cu(request)
+    if user.get("role") != "admin":
+        return fail("FORBIDDEN", "仅管理员可修改通知设置")
+    allowed = set(notify_svc.defaults().keys())
+    patch = {k: v for k, v in (payload or {}).items() if k in allowed}
+    if "webhook_events" in patch:
+        patch["webhook_events"] = [x for x in (patch["webhook_events"] or [])
+                                   if x in ("done", "failed", "cancelled")]
+    # 与全局配置合并后写入（save_config 会与 DEFAULTS 深度合并）
+    from .core.config import load_config as _lc
+    current = notify_svc.settings()
+    current.update(patch)
+    save_config("", {"notify": current})
+    auth.audit(user, "notify.config", f"keys={list(patch.keys())}")
+    return {"ok": True, "settings": notify_svc.public_settings()}
+
+
+@app.post("/api/notify/test")
+def test_notify(request: Request):
+    user = cu(request)
+    if user.get("role") != "admin":
+        return fail("FORBIDDEN", "仅管理员可测试 webhook")
+    return notify_svc.test_webhook()
+
+
+@app.get("/api/notify/log")
+def get_notify_log(request: Request):
+    user = cu(request)
+    if user.get("role") != "admin":
+        return fail("FORBIDDEN", "仅管理员可查看发送记录")
+    return {"ok": True, "items": notify_svc.recent()}
+
+
+# ---------------- 工程包：实体导出 / 导入 ----------------
+
+@app.get("/api/project/{tid}")
+def project_info(tid: str, request: Request):
+    t = owned_task(tid, request)
+    if not t:
+        return fail("FORBIDDEN", "无权访问该任务的工程")
+    got = project_svc.load(cu(request).get("id") or "", tid)
+    if not got:
+        return {"ok": False, "error": "该任务尚无工程快照（仅最近任务保留）"}
+    rec, _assets = got
+    return {"ok": True, "project": {
+        "tid": rec.get("tid"), "kind": rec.get("kind"), "label": rec.get("label"),
+        "captured_at": rec.get("captured_at"),
+        "slots": {k: len([x for x in v if x]) for k, v in rec.get("slots", {}).items()},
+        "outputs": len(rec.get("outputs") or []),
+    }}
+
+
+@app.get("/api/project/{tid}/export")
+def export_project(tid: str, request: Request):
+    """导出任务工程包（配置 + 素材 + 脚本 + 配音 + 成品）为 zip。"""
+    t = owned_task(tid, request)
+    if not t:
+        return fail("FORBIDDEN", "无权导出该任务的工程")
+    data = project_svc.export_bundle(cu(request).get("id") or "", tid)
+    if not data:
+        return {"ok": False, "error": "该任务尚无工程快照"}
+    fname = "LightFrame_Project_%s.zip" % project_svc._tid(tid)
+    return Response(content=data, media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="%s"' % fname})
+
+
+@app.post("/api/project/import")
+async def import_project(request: Request, file: UploadFile = File(...)):
+    """导入工程包：校验 manifest 与逐文件 SHA256 后恢复为当前用户的任务。"""
+    user = cu(request)
+    uid = user.get("id") or ""
+    if not uid:
+        return fail("FORBIDDEN", "请登录后导入工程")
+    raw = await file.read()
+    if len(raw) > 10 * 1024 ** 3:
+        return {"ok": False, "error": "工程包超过 10GB 上限"}
+    got = project_svc.import_bundle(uid, raw)
+    if not got:
+        return {"ok": False, "error": "工程包校验失败：文件损坏或格式不匹配"}
+    new_tid, proj = got
+    # 把工程包内的成品写入用户空间，恢复为一条 done 任务，可直接查看 / 下载
+    kind = str(proj.get("kind") or "image")
+    base = resolve_base(kind, user, "")
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    target = base / uid / f"{ts}_{new_tid}"
+    target.mkdir(parents=True, exist_ok=True)
+    outputs = []
+    d = project_svc.proj_dir(uid, new_tid)
+    for p in sorted((d / "outputs").glob("*")) if (d / "outputs").exists() else []:
+        if p.is_file() and basename_ok(p.name):
+            shutil.copyfile(str(p), str(target / p.name))
+            outputs.append(p.name)
+    mgr.register(new_tid, kind=kind, total=len(outputs), out_dir=str(target), owner_id=uid)
+    mgr.tasks[new_tid]["label"] = "导入工程 · " + str(proj.get("label") or "")
+    mgr.tag(new_tid, str((proj.get("cfg") or {}).get("video", {}).get("template_id") or ""))
+    mgr.progress(new_tid, status="done", percent=100, stage="已导入", outputs=outputs)
+    space_svc.mark_dirty(uid)
+    auth.audit(user, "project.import", f"tid={new_tid},files={len(outputs)}")
+    return {"ok": True, "task_id": new_tid, "outputs": len(outputs)}
+
+
+# ---------------- 一键备份与恢复（仅管理员） ----------------
+
+def _backup_owner_ok(op: str, request: Request) -> bool:
+    """进度/下载接口的归属校验：仅管理员本人可查自己发起的操作。"""
+    user = cu(request)
+    if user.get("role") != "admin":
+        return False
+    cur = backup_svc.get(op)
+    return bool(cur and cur.get("owner_id") == str(user.get("id") or ""))
+
+
+@app.post("/api/backup/export")
+def start_backup_export(request: Request):
+    """受理导出：后台线程打包，立即返回 op id；前端轮询进度后下载。"""
+    user = cu(request)
+    if user.get("role") != "admin":
+        return fail("FORBIDDEN", "仅管理员可导出备份")
+    op = uuid.uuid4().hex
+    uid = str(user.get("id") or "")
+    who = dict(user)
+    backup_svc.begin(op, uid)
+
+    def _run():
+        try:
+            # 流式落盘：700MB 备份全程内存恒定，避免 OOM 被杀导致中途退出
+            # 文件名统一 backup_full_<整包MD5>.zip；备份时间仍按 ISO 秒级记录并展示
+            path, size, digest, md5 = backup_svc.create_stream(op)
+            fname = path.name
+            backup_svc.finish(op, {"filename": fname, "bytes": size,
+                                   "sha256": digest, "md5": md5,
+                                   "created_at": datetime.now().isoformat(timespec="seconds")},
+                              str(path))
+            auth.audit(who, "backup.export", "op=%s,bytes=%d" % (op, size))
+        except Exception as e:
+            import traceback
+            backup_svc.fail(op, "打包失败：%s" % e)
+            try:
+                with (Path(backup_svc.CONFIG_DIR) / "backup_ops.log").open("a", encoding="utf-8") as _f:
+                    _f.write("EXPORT_THREAD_EXC\t%s\t%s\n" % (op, traceback.format_exc()))
+            except Exception:
+                pass
+
+    threading.Thread(target=_run, daemon=True, name="backup-export-" + op[:8]).start()
+    return {"ok": True, "op": op}
+
+
+@app.get("/api/backup/progress")
+def backup_progress(request: Request, op: str = ""):
+    """查询导出/恢复的分阶段进度（仅操作发起的管理员本人）。"""
+    if not _backup_owner_ok(op, request):
+        return fail("FORBIDDEN", "无权查询该备份操作")
+    cur = backup_svc.get(op)
+    if not cur:
+        return {"ok": False, "error": "操作不存在或已过期"}
+    return {"ok": True, "op": op, **cur}
+
+
+@app.get("/api/backup/download")
+def download_backup(request: Request, op: str = ""):
+    """下载已完成的备份包（仅操作发起的管理员本人）。"""
+    if not _backup_owner_ok(op, request):
+        return fail("FORBIDDEN", "无权下载该备份包")
+    cur = backup_svc.get(op)
+    if not cur or not cur.get("done") or cur.get("error"):
+        return {"ok": False, "error": "备份尚未完成或已失败"}
+    p = Path(cur.get("file") or "")
+    if not p.exists():
+        return {"ok": False, "error": "备份文件已失效，请重新导出"}
+    result = cur.get("result") or {}
+    return FileResponse(str(p), media_type="application/zip", filename=result.get("filename") or p.name,
+                        headers={"X-Backup-Sha256": result.get("sha256") or ""})
+
+
+@app.get("/api/backup/files")
+def list_backup_files(request: Request, page: int = 1, page_size: int = 10):
+    """服务端已生成的备份文件（分页），服务重启后也可直接下载。
+
+    列表会顺带把历史 <op>.zip 就地统一为 backup_full_<MD5>.zip（只做一次）。
+    """
+    user = cu(request)
+    if user.get("role") != "admin":
+        return fail("FORBIDDEN", "仅管理员可查看备份文件")
+    backup_svc.migrate_legacy_names()
+    page = max(1, int(page or 1))
+    page_size = max(5, min(50, int(page_size or 10)))
+    items = []
+    try:
+        for p in backup_svc.EXPORT_DIR.glob("*.zip"):
+            if not backup_svc.valid_backup_name(p.name):
+                continue
+            try:
+                st = p.stat()
+                items.append({"name": p.name,
+                              "op": backup_svc.backup_md5_of_name(p.name) or p.stem,
+                              "md5": backup_svc.backup_md5_of_name(p.name),
+                              "bytes": st.st_size,
+                              "modified_at": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")})
+            except Exception:
+                continue
+    except Exception:
+        pass
+    items.sort(key=lambda x: x.get("modified_at") or "", reverse=True)
+    total = len(items)
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = min(page, pages)
+    start = (page - 1) * page_size
+    return {"ok": True, "items": items[start:start + page_size],
+            "page": page, "page_size": page_size, "total": total, "pages": pages}
+
+
+@app.get("/api/backup/file-download")
+def download_backup_file(request: Request, name: str = ""):
+    """下载服务端历史备份文件；仅允许 backup_full_<MD5>.zip（兼容旧 32 位 ID 名）。"""
+    user = cu(request)
+    if user.get("role") != "admin":
+        return fail("FORBIDDEN", "仅管理员可下载备份文件")
+    if not backup_svc.valid_backup_name(name):
+        return fail("BAD_REQUEST", "备份文件名不合法")
+    p = backup_svc.EXPORT_DIR / name
+    if not p.exists() or not p.is_file():
+        return fail("NOT_FOUND", "备份文件不存在或已清理")
+    auth.audit(user, "backup.download_file", "name=%s" % name)
+    return FileResponse(str(p), media_type="application/zip", filename=name)
+
+
+@app.post("/api/backup/files/recycle")
+def recycle_backup_file_api(request: Request, payload: dict = Body(default={})):
+    """删除到回收站（不物理删除）：文件移入备份文件回收站，可在回收站恢复或彻底删除。"""
+    user = cu(request)
+    if user.get("role") != "admin":
+        return fail("FORBIDDEN", "仅管理员可删除备份文件")
+    name = str((payload or {}).get("name") or "")
+    rec = backup_svc.recycle_backup_file(name, str(user.get("id") or ""))
+    if not rec:
+        return {"ok": False, "error": "备份文件不存在或已在回收站"}
+    auth.audit(user, "backup.recycle_file", "name=%s" % name)
+    return {"ok": True, "item": rec}
+
+
+# 老式同步导出（兼容外部脚本 / 兜底；前端已改用 POST 受理 + 轮询进度）
+@app.get("/api/backup/export")
+def export_backup(request: Request):
+    user = cu(request)
+    if user.get("role") != "admin":
+        return fail("FORBIDDEN", "仅管理员可导出备份")
+    data, digest, md5 = backup_svc.create()
+    fname = "backup_full_%s.zip" % md5
+    auth.audit(user, "backup.export", f"bytes={len(data)}")
+    return Response(content=data, media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="%s"' % fname,
+        "X-Backup-Sha256": digest, "X-Backup-Md5": md5})
+
+
+@app.get("/api/backup/secrets")
+def export_secrets(request: Request):
+    """单独导出模型密钥文件（仅管理员），主备份包不含密钥。"""
+    user = cu(request)
+    if user.get("role") != "admin":
+        return fail("FORBIDDEN", "仅管理员可导出密钥")
+    got = backup_svc.read_secrets()
+    if not got:
+        return {"ok": False, "error": "没有找到 config/secrets.json"}
+    data, digest = got
+    auth.audit(user, "backup.export_secrets", "")
+    return Response(content=data, media_type="application/json", headers={
+        "Content-Disposition": 'attachment; filename="LightFrame_Secrets.json"',
+        "X-Secrets-Sha256": digest})
+
+
+@app.post("/api/backup/secrets")
+async def import_secrets(request: Request, file: UploadFile = File(...)):
+    user = cu(request)
+    if user.get("role") != "admin":
+        return fail("FORBIDDEN", "仅管理员可导入密钥")
+    raw = await file.read()
+    if not backup_svc.write_secrets(raw):
+        return {"ok": False, "error": "密钥文件格式不正确（须为 JSON 对象）"}
+    auth.audit(user, "backup.import_secrets", "")
+    return {"ok": True, "message": "密钥已导入，重启服务后生效"}
+
+
+@app.post("/api/backup/restore")
+async def restore_backup(request: Request, file: UploadFile = File(...)):
+    """受理恢复：后台线程校验 + 回滚 + 覆盖，立即返回 op id；前端轮询进度。"""
+    user = cu(request)
+    if user.get("role") != "admin":
+        return fail("FORBIDDEN", "仅管理员可恢复备份")
+    raw = await file.read()
+    op = uuid.uuid4().hex
+    uid = str(user.get("id") or "")
+    who = dict(user)
+    backup_svc.begin(op, uid)
+
+    def _run():
+        try:
+            result = backup_svc.apply(raw, op)
+            if not result:
+                backup_svc.fail(op, "备份包校验失败：文件损坏或格式不匹配，未改动任何数据")
+                return
+            backup_svc.finish(op, result)
+            auth.audit(who, "backup.restore", "op=%s,written=%d" % (op, result.get("written") or 0))
+        except Exception as e:
+            import traceback
+            backup_svc.fail(op, "恢复失败：%s" % e)
+            try:
+                with (Path(backup_svc.CONFIG_DIR) / "backup_ops.log").open("a", encoding="utf-8") as _f:
+                    _f.write("RESTORE_THREAD_EXC\t%s\t%s\n" % (op, traceback.format_exc()))
+            except Exception:
+                pass
+
+    threading.Thread(target=_run, daemon=True, name="backup-restore-" + op[:8]).start()
+    return {"ok": True, "op": op}

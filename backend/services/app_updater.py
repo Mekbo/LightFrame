@@ -478,24 +478,46 @@ def request_restart(force: bool = False) -> dict:
     return _do_restart()
 
 
-def _do_restart() -> dict:
-    """写状态 → 延迟启动助手 → 后端退出。延迟保证 HTTP 响应先送达前端。"""
-    _save_state({"phase": "restarting", "pending_restart": False,
-                 "message": "正在重启应用，请稍候…"})
+def _do_restart(mark_state: bool = True) -> dict:
+    """延迟启动助手 → 后端退出。延迟保证 HTTP 响应先送达前端。
+
+    mark_state=False 供「系统设置 → 重启系统」使用：这种重启与更新无关，
+    不写 phase=restarting，避免污染更新状态（尤其存在可用更新时状态无法收敛）。
+    """
+    if mark_state:
+        _save_state({"phase": "restarting", "pending_restart": False,
+                     "message": "正在重启应用，请稍候…"})
 
     def _exit_later():
         time.sleep(1.2)
         try:
             _spawn_restart()
         except Exception as e:
-            _save_state({"phase": "failed", "error": "启动重启助手失败：%s" % str(e)[:160],
-                         "message": "自动重启失败，请在「启动设置」里手动点一次「重启」"})
+            if mark_state:
+                _save_state({"phase": "failed", "error": "启动重启助手失败：%s" % str(e)[:160],
+                             "message": "自动重启失败，请在「启动设置」里手动点一次「重启」"})
             return
         time.sleep(0.3)
         os._exit(0)
 
     threading.Thread(target=_exit_later, name="restart-trigger", daemon=True).start()
     return {"ok": True, "message": "应用正在重启，页面会自动检测恢复"}
+
+
+def restart_system(force: bool = False) -> dict:
+    """「系统设置 → 备份/恢复 → 重启系统」：恢复备份 / 导入密钥后手动重启服务。
+
+    与 request_restart() 的区别：不依赖 pending_restart（更新状态），随时可用；
+    仍复用同一条 detached 助手 + --autostart 链路，onefile 环境变量清理一致。
+    忙时默认拒绝，避免杀掉正在执行的任务或备份线程（is_idle 已计入 backup 探针）。
+    """
+    if not _installed_layout():
+        return {"ok": False,
+                "message": "当前为源码运行形态，请手动重启服务（安装版可一键重启）"}
+    if not force and not is_idle():
+        return {"ok": False,
+                "message": "目前有任务在执行或备份尚未完成，请空闲后再重启系统"}
+    return _do_restart(mark_state=False)
 
 
 # ------------------------------ 自动守护 ------------------------------

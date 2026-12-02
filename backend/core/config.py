@@ -60,6 +60,16 @@ DEFAULTS = {
     # 空间配额默认值（全局设置可调；新建账户按此分配，已有账户在用户管理单独调整）
     "space_quota_admin_gb": 50,         # 管理员默认空间（G）
     "space_quota_user_gb": 10,          # 普通用户默认空间（G）
+    # 任务完成通知 / 成品库回收站（webhook 密钥只在 notify 段，永不下发非管理员）
+    "notify": {
+        "browser": True,                 # 浏览器通知总开关（前端 Notification API）
+        "webhook_enabled": False,        # webhook 总开关
+        "webhook_url": "",               # 接收地址（http(s)）
+        "webhook_secret": "",            # HMAC 签名密钥，仅管理员可见
+        "webhook_events": ["done", "failed"],
+        "webhook_timeout": 8,
+        "trash_keep_days": 30,           # 回收站自动保留天数；手动清理时可用
+    },
     "image": {
         # 格式转换（含大小约束）
         "convert": {"enabled": False, "format": "png", "quality": 90, "max_size_mb": 3},
