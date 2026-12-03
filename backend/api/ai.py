@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import time
 import uuid
 from collections import OrderedDict
@@ -22,7 +23,7 @@ from typing import Optional
 
 import httpx
 from fastapi import APIRouter, Request
-from fastapi.responses import Response
+from fastapi.responses import Response, JSONResponse
 
 from .auth import current_user, fail
 from ..core import config as cfg_mod
@@ -93,6 +94,32 @@ def _mask_key(k: str) -> str:
     if len(k) <= 6:
         return "***"
     return k[:4] + "*" * max(4, len(k) - 8) + k[-4:]
+
+
+# 自检专用超时：始终落在 10~15 秒，避免慢上游把表单卡死；只发一次，不重试。
+SELFCHECK_TIMEOUT = 12
+
+# URL 中可能夹带 ?api_key=... / #token=...，异常文本里的 query 必须整段抹掉，
+# 否则即使替换了密钥明文，也会从拼好的请求地址里泄露。
+_URL_QUERY_RE = re.compile(r"(https?://[^\s'\"<>]+?)\?[^\s'\"<>]*")
+_URL_FRAG_RE = re.compile(r"(https?://[^\s'\"<>]+?)#[^\s'\"<>]*")
+_BEARER_RE = re.compile(r"(Bearer\s+)[A-Za-z0-9_\-\.]{8,}")
+
+
+def _scrub_error(text, api_key: str = "") -> str:
+    """统一脱敏：替换原始密钥、抹掉 URL 查询串/片段里的凭据、遮蔽 Bearer 串。
+
+    自检会接触用户刚填在表单里的密钥，任何返回给前端或写进结果的异常文本
+    都必须先过这里，绝不把完整密钥或完整带密钥的 URL 带出去。
+    """
+    s = str(text or "")
+    key = (api_key or "").strip()
+    if key:
+        s = s.replace(key, _mask_key(key))
+    s = _URL_QUERY_RE.sub(r"\1?***", s)
+    s = _URL_FRAG_RE.sub(r"\1#***", s)
+    s = _BEARER_RE.sub(r"\1***", s)
+    return s[:300]
 
 
 def _gen_id(prefix: str = "m") -> str:
@@ -246,22 +273,80 @@ class OpenAIBackend:
         return base64.b64decode(b64)
 
     def selfcheck(self, api_key: str) -> dict:
-        if not self.base or not self.model:
-            return ai_result(False, error={"code": "NO_CREDENTIAL",
-                                          "message": "未配置 base_url 或 model"})
+        """轻量连通性自检：只发 1 token 的极简文本，严格判定后才算连通。
+
+        旧实现发出请求后不看状态码/响应体就一律 connected=True，401/500/
+        非法 JSON/超时都会被当成「连通正常」，是典型的假成功。这里逐项判定，
+        且只请求一次、不重试、异常文本统一脱敏。该请求可能产生少量费用，
+        因此 billable=True，不能把「1 token」宣称为完全免费。
+        """
         t0 = time.time()
+
+        def _ms() -> int:
+            return int((time.time() - t0) * 1000)
+
+        def _fail(code: str, message: str) -> dict:
+            return ai_result(False,
+                             {"connected": False, "model": self.model,
+                              "status": "failed", "billable": True,
+                              "latency_ms": _ms()},
+                             error={"code": code,
+                                    "message": _scrub_error(message, api_key)})
+
+        if not self.base or not self.model:
+            return _fail("NO_CREDENTIAL", "未配置 base_url 或 model")
+        # 超时恒定收敛到 10~15 秒，不受功能设置里的长生成超时影响。
+        timeout = min(15, max(10, self.timeout))
         try:
-            httpx.post(self.base + "/chat/completions",
-                       headers=self._headers(api_key),
-                       json={"model": self.model, "messages": [{"role": "user", "content": "ping"}],
-                             "max_tokens": 1},
-                       timeout=min(self.timeout, 15))
-            return ai_result(True, {"connected": True, "model": self.model,
-                                   "latency_ms": int((time.time() - t0) * 1000)})
+            r = httpx.post(self.base + "/chat/completions",
+                           headers=self._headers(api_key),
+                           json={"model": self.model,
+                                 "messages": [{"role": "user", "content": "ping"}],
+                                 "max_tokens": 1},
+                           timeout=timeout, follow_redirects=False)
+        except httpx.TimeoutException as e:
+            return _fail("TIMEOUT", "连接上游超时：%s" % e)
         except Exception as e:
-            return ai_result(False, {"connected": False, "model": self.model,
-                                    "latency_ms": int((time.time() - t0) * 1000)},
-                              error={"code": "PROVIDER_ERROR", "message": str(e)[:200]})
+            return _fail("PROVIDER_ERROR", "连接上游失败：%s" % e)
+
+        st = getattr(r, "status_code", 0)
+        try:
+            st_i = int(st or 0)
+        except (TypeError, ValueError):
+            st_i = 0
+        if st_i in (401, 403):
+            return _fail("AUTH_FAILED", "认证失败（HTTP %s）：密钥无效或无权限" % st)
+        if st_i == 429:
+            return _fail("RATE_LIMITED", "上游限流（HTTP 429），请稍后重试")
+        if 300 <= st_i < 400:
+            return _fail("PROTOCOL_ERROR",
+                         "上游要求重定向（HTTP %s），已拒绝跟随以避免凭据跨界" % st)
+        if st_i != 200:
+            try:
+                body = (r.text or "")[:120]
+            except Exception:
+                body = ""
+            return _fail("PROVIDER_ERROR", "上游返回 HTTP %s：%s" % (st, body))
+        try:
+            d = r.json()
+        except Exception:
+            return _fail("PROTOCOL_ERROR", "上游响应不是合法 JSON")
+        if not isinstance(d, dict):
+            return _fail("PROTOCOL_ERROR", "上游响应 JSON 结构非法（应为对象）")
+        err = d.get("error")
+        if err:
+            msg = ((err.get("message") or err.get("msg") or str(err))
+                   if isinstance(err, dict) else str(err))
+            return _fail("PROTOCOL_ERROR", "上游返回业务错误：%s" % msg)
+        code = d.get("code")
+        if code not in (None, "", 0, "0"):
+            return _fail("PROTOCOL_ERROR", "上游返回业务码 %s：%s"
+                         % (code, d.get("message") or d.get("msg") or ""))
+        if not isinstance(d.get("choices"), list):
+            return _fail("PROTOCOL_ERROR", "上游响应缺少 choices 列表，疑似非对话接口")
+        return ai_result(True, {"connected": True, "model": self.model,
+                                "status": "connected", "billable": True,
+                                "latency_ms": _ms()})
 
 
 def _url_to_b64(url: Optional[str], api_key: str) -> Optional[str]:
@@ -553,7 +638,7 @@ class DashScopeTTSBackend:
             data = self.generate_tts("你好，这是配音通道自检。", api_key)
             return ai_result(True, {"connected": True, "model": self.model,
                                    "voice": self.get_voices()[0]["id"] if self.get_voices() else "",
-                                   "bytes": len(data),
+                                   "bytes": len(data), "billable": True,
                                    "latency_ms": int((time.time() - t0) * 1000)})
         except AIError as e:
             return ai_result(False, {"connected": False, "model": self.model,
@@ -974,24 +1059,87 @@ class AIService:
             return ai_result(False, error={"code": "PROVIDER_ERROR",
                                            "message": "获取角色列表失败：" + str(e)[:200]})
 
-    def selfcheck_model(self, user, model_id) -> dict:
+    def selfcheck_model(self, user, model_id, capability: str = "") -> dict:
+        """已保存模型的连通性自检：显式 model_id、按 kind 分流、走 resolve 权限。
+
+        - 空 model_id 直接拒绝，绝不回落到「默认模型」去测别的模型；
+        - text/tts 沿用现有后端 selfcheck（1 token 极简文本 / 免费状态查询）；
+        - image 能力（尤其 image-only 模型）绝不走 /chat/completions，改走
+          image_gen.probe() 的非计费认证探测；
+        - 共享模型 / 他人私人模型的可见性与密钥解析完全交给 resolve()，
+          不读取本次请求传入的任何地址或密钥，不越权、不落日志、不回显密钥。
+        """
         t0 = time.time()
+        key = ""
+
+        def _ms() -> int:
+            return int((time.time() - t0) * 1000)
+
+        def _fail(code: str, message: str) -> dict:
+            return {"ok": False, "data": {"status": "failed"},
+                    "error": {"code": code, "message": _scrub_error(message, key),
+                              "request_id": "", "protocol": "custom"}}
+
+        if not (model_id or "").strip():
+            return _fail("BAD_REQUEST", "自检必须指定模型（model_id 不能为空）")
+        # 延迟导入：image_gen 顶层反过来 import 本模块，函数内导入避免循环依赖。
+        from ..services import image_gen as image_gen_svc
         try:
             m = _find_model(model_id)
             if not m:
-                return ai_result(False, error={"code": "BAD_REQUEST", "message": "模型不存在"})
-            cap = "text" if "text" in (m.get("kind") or []) else (m["kind"][0] if m.get("kind") else "text")
+                return _fail("BAD_REQUEST", "模型不存在或已被删除")
+            kinds = [k for k in (m.get("kind") or []) if k in ("text", "image", "tts")]
+            cap = (capability or "").strip()
+            if cap and cap not in kinds:
+                return _fail("BAD_REQUEST",
+                             "该模型不支持「%s」能力" % CAP_LABELS.get(cap, cap))
+            if not cap:
+                cap = ("text" if "text" in kinds else
+                       "tts" if "tts" in kinds else
+                       "image" if "image" in kinds else "")
+            if not cap:
+                return _fail("BAD_REQUEST", "模型未声明可用能力")
+            # resolve 内含 visible_to / key_for：共享与他人私人模型按既有策略判定。
             mm, key, be = self.resolve(user, model_id, cap)
-            res = be.selfcheck(key)
-            res.setdefault("data", {}).update({
+            protocol = image_gen_svc.detect_kind(
+                mm.get("provider") or "custom", mm.get("model") or "",
+                mm.get("base_url") or "")
+            if cap == "image":
+                res = image_gen_svc.probe(
+                    mm.get("provider") or "custom", mm.get("base_url") or "",
+                    mm.get("model") or "", capability="image", api_key=key,
+                    timeout=SELFCHECK_TIMEOUT)
+            else:
+                res = be.selfcheck(key)
+            data = dict(res.get("data") or {})
+            err = dict(res.get("error") or {})
+            ok = bool(res.get("ok"))
+            latency = data.get("latency_ms")
+            if not isinstance(latency, int):
+                latency = _ms()
+            out_data = {
+                "status": str(data.get("status") or ("connected" if ok else "failed")),
+                "protocol": str(data.get("protocol") or protocol),
+                "capability": cap,
+                "billable": bool(data.get("billable", False)),
+                "latency_ms": latency,
+                "message": _scrub_error(
+                    str(data.get("message") or ("连通正常" if ok else "自检未通过")), key),
+                "connected": bool(data.get("connected", ok)),
                 "model_id": mm["id"], "model_name": mm.get("name", ""),
-                "provider": mm.get("provider"), "capability": cap,
-            })
-            return res
+                "model": mm.get("model", ""), "provider": mm.get("provider"),
+            }
+            out_err = {}
+            if not ok:
+                out_err = {"code": str(err.get("code") or "PROVIDER_ERROR"),
+                           "message": _scrub_error(err.get("message") or "自检未通过", key),
+                           "request_id": str(err.get("request_id") or ""),
+                           "protocol": str(err.get("protocol") or protocol)}
+            return {"ok": ok, "data": out_data, "error": out_err}
         except AIError as e:
-            return ai_result(False,
-                             data={"model_id": model_id},
-                             error={"code": e.code, "message": e.message})
+            return _fail(e.code, e.message)
+        except Exception as e:
+            return _fail("PROVIDER_ERROR", "自检过程异常：" + str(e))
 
 
 ai_service = AIService()
@@ -1023,6 +1171,73 @@ def _forbid_guest(user) -> Optional[dict]:
     if (user or {}).get("role") in (None, "", "guest"):
         return {"ok": False, "error": {"code": "FORBIDDEN", "message": "请登录后使用 AI 功能"}}
     return None
+
+
+# ------------------------------ 草稿连通性自检 ------------------------------
+
+def _no_store(payload: dict) -> JSONResponse:
+    """自检结果关联密钥校验，禁止浏览器 / 中间层缓存。"""
+    return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
+
+
+def _draft_kinds(raw) -> list:
+    """kind 允许字符串（"text" / "text,image"）或数组，统一成能力列表。"""
+    if isinstance(raw, str):
+        parts = re.split(r"[,，\s]+", raw)
+    elif isinstance(raw, (list, tuple, set)):
+        parts = [str(x) for x in raw]
+    else:
+        parts = []
+    out = []
+    for p in parts:
+        p = p.strip()
+        if p in ("text", "image", "tts") and p not in out:
+            out.append(p)
+    return out
+
+
+def _draft_protocol(provider: str, base_url: str, model: str) -> str:
+    """协议识别：命中原生协议用其名；否则按 OpenAI 兼容，未知 provider 归 custom。"""
+    from ..services import image_gen as image_gen_svc
+    kind = image_gen_svc.detect_kind(provider, model, base_url)
+    if kind in ("kling", "tokenhub", "minimax"):
+        return kind
+    if (provider or "").strip().lower() not in PROVIDERS:
+        return "custom"
+    return "openai"
+
+
+def _draft_fail(code: str, message: str, protocol: str = "custom",
+                request_id: str = "", api_key: str = "") -> dict:
+    """统一失败体：脱敏错误 + protocol/request_id，data 只有 status。"""
+    return {"ok": False, "data": {"status": "failed"},
+            "error": {"code": code, "message": _scrub_error(message, api_key),
+                      "request_id": request_id, "protocol": protocol}}
+
+
+def _draft_result(res: dict, protocol: str, capability: str,
+                  t0: float, api_key: str) -> dict:
+    """把 selfcheck()/probe() 结果归一化成统一三键响应，不夹带 usage / 密钥。"""
+    data = dict(res.get("data") or {})
+    err = dict(res.get("error") or {})
+    ok = bool(res.get("ok"))
+    latency = data.get("latency_ms")
+    if not isinstance(latency, int):
+        latency = int((time.time() - t0) * 1000)
+    if ok:
+        return {"ok": True,
+                "data": {"status": str(data.get("status") or "connected"),
+                         "protocol": str(data.get("protocol") or protocol),
+                         "capability": capability,
+                         "billable": bool(data.get("billable", False)),
+                         "latency_ms": latency,
+                         "message": _scrub_error(
+                             str(data.get("message") or "连通正常"), api_key)},
+                "error": {}}
+    return _draft_fail(str(err.get("code") or "PROVIDER_ERROR"),
+                       str(err.get("message") or "自检未通过"),
+                       str(err.get("protocol") or protocol),
+                       str(err.get("request_id") or ""), api_key)
 
 
 @router.get("/api/ai/models")
@@ -1303,10 +1518,70 @@ async def ai_model_default(request: Request, model_id: str):
 
 @router.post("/api/ai/selfcheck")
 async def ai_selfcheck(request: Request, body: dict = None):
+    """已保存模型自检：前端 selfcheckModel 仍传 {model_id}，契约不变。
+
+    不再用 fallback_model_id() 把空值回落到默认模型——空值直接由
+    selfcheck_model 拒绝，避免「没选模型却把别人的共享模型测了」。
+    """
     user = _user(request)
     if (fb := _forbid_guest(user)):
-        return fb
-    model_id, err = fallback_model_id(user, (body or {}).get("model_id") or "", None)
-    if err:
-        return err
-    return ai_service.selfcheck_model(user, model_id)
+        return _no_store(_draft_fail(fb["error"]["code"], fb["error"]["message"]))
+    model_id = ((body or {}).get("model_id") or "").strip()
+    return _no_store(ai_service.selfcheck_model(user, model_id))
+
+
+@router.post("/api/ai/selfcheck-draft")
+async def ai_selfcheck_draft(request: Request, body: dict = None):
+    """表单未保存时的「测试连接」：草稿只活在本次请求内存里。
+
+    不写 config.json / secrets.json，不记录用量日志，不回显密钥；
+    image 能力只做非计费探测，绝不触发会计费的生图任务。
+    """
+    t0 = time.time()
+    user = _user(request)
+    if (fb := _forbid_guest(user)):
+        return _no_store(_draft_fail(fb["error"]["code"], fb["error"]["message"]))
+    b = body or {}
+    provider = (b.get("provider") or "custom").strip()
+    base_url = (b.get("base_url") or "").strip()
+    model = (b.get("model") or "").strip()
+    api_key = (b.get("api_key") or "").strip()
+    kinds = _draft_kinds(b.get("kind"))
+    cap = (b.get("capability") or "").strip()
+    if cap not in ("text", "image", "tts"):
+        # capability 省略时按 kind 推断；都没有则按图片能力做非计费探测。
+        cap = ("text" if "text" in kinds else
+               "tts" if "tts" in kinds else
+               "image" if "image" in kinds else "image")
+    protocol = _draft_protocol(provider, base_url, model)
+    from ..services import image_gen as image_gen_svc
+    # 严格校验：空 model / 空地址 / 空密钥一律失败，且不保存任何草稿内容。
+    if not model:
+        return _no_store(_draft_fail("INVALID_MODEL", "模型 ID（model）不能为空", protocol))
+    if not base_url:
+        return _no_store(_draft_fail("INVALID_URL", "接口地址（base_url）不能为空", protocol))
+    if not api_key:
+        return _no_store(_draft_fail("INVALID_KEY", "请先填写 API Key / Token（不会保存）",
+                                     protocol, api_key=api_key))
+    issue = image_gen_svc.validate_probe_url(base_url)
+    if issue:
+        return _no_store(_draft_fail("INVALID_URL", issue, protocol))
+    try:
+        if cap == "image":
+            res = image_gen_svc.probe(provider, base_url, model,
+                                      capability="image", api_key=api_key,
+                                      timeout=SELFCHECK_TIMEOUT)
+        elif cap == "text":
+            res = OpenAIBackend(base_url, model, SELFCHECK_TIMEOUT).selfcheck(api_key)
+        else:
+            # 配音原生协议的自检会真实合成一句语音（会计费）；草稿阶段改为
+            # 非计费认证探测：OpenAI 兼容 GET /models，原生协议返回 unverified。
+            res = image_gen_svc.probe(provider, base_url, model,
+                                      capability="tts", api_key=api_key,
+                                      timeout=SELFCHECK_TIMEOUT)
+    except AIError as e:
+        return _no_store(_draft_fail(e.code, e.message, protocol, api_key=api_key))
+    except Exception as e:
+        return _no_store(_draft_fail("PROVIDER_ERROR", "自检过程异常：" + str(e),
+                                     protocol, api_key=api_key))
+    return _no_store(_draft_result(res, protocol, cap, t0, api_key))

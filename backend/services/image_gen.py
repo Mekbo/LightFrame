@@ -24,11 +24,12 @@ import math
 import re
 import time
 from typing import Callable, Optional
+from urllib.parse import urlsplit
 
 import httpx
 from PIL import Image
 
-from ..api.ai import AIError, ai_result  # 复用异常与结果封装
+from ..api.ai import AIError, ai_result, PROVIDERS as _AI_PROVIDERS  # 复用异常与结果封装
 
 # ------------------------------ 常量 ------------------------------
 
@@ -216,6 +217,263 @@ def capability_payload(provider: str, model: str, base_url: str = "") -> dict:
         "max_count": int(c["max_count"]),
         "async": bool(c.get("async")),
     }
+
+
+# ------------------------------ 能力源一致性自检 ------------------------------
+#
+# 历史摩擦：backend/api/ai.py 的 PROVIDERS 决定模型能否录入 / 能否被选为生图模型，
+# 本文件的 detect_kind + caps_for 决定前端哪些参数被灰掉。新增模型或协议时两处
+# 容易漏改，用户表现是「模型加进去了但生图参数不对」。这里把约定写成可执行断言：
+# ① 声明 image 能力的 provider 必须能给出完整能力矩阵；
+# ② 每种已实现的后端协议必须有 detect_kind / caps_for 一致的样例。
+# 新增协议时，只改 _CAP_PROTOCOL_SAMPLES 即可自检；漏改则启动告警 + 测试失败。
+
+_CAP_PROTOCOL_SAMPLES = (
+    ("openai",   "openai", "gpt-image-1",  "https://api.openai.com/v1"),
+    ("kling",    "custom", "kling-4.0",    "https://api-beijing.klingai.com"),
+    ("tokenhub", "custom", "hunyuan-image", "https://tokenhub.tencentcloudapi.com"),
+    ("minimax",  "custom", "image-01",     "https://api.minimaxi.com/v1"),
+)
+_KNOWN_PROTOCOLS = {"openai", "kling", "tokenhub", "minimax"}
+
+
+def validate_capability_sources() -> dict:
+    """检查模型能力两处描述是否一致；只报告问题，不抛异常影响启动。"""
+    issues: list[str] = []
+    image_providers: list[str] = []
+    for key, meta in _AI_PROVIDERS.items():
+        meta = meta or {}
+        if "image" not in (meta.get("caps") or []):
+            continue
+        image_providers.append(key)
+        if not meta.get("label"):
+            issues.append("provider %s 缺少 label" % key)
+        if key != "custom" and not (meta.get("base_url") or
+                                    meta.get("require_base_url") or meta.get("hint")):
+            issues.append("provider %s 声明 image 但没有可用接口地址" % key)
+        try:
+            cap = caps_for(key, "gpt-image-1" if key == "openai" else "",
+                           meta.get("base_url") or "")
+        except Exception as e:
+            issues.append("provider %s 能力矩阵生成失败：%s" % (key, e))
+            continue
+        if not cap.get("aspects") or not cap.get("max_res"):
+            issues.append("provider %s 能力矩阵不完整" % key)
+
+    seen: set[str] = set()
+    for expect, provider, model, base_url in _CAP_PROTOCOL_SAMPLES:
+        kind = detect_kind(provider, model, base_url)
+        try:
+            cap_kind = caps_for(provider, model, base_url).get("kind")
+        except Exception as e:
+            cap_kind = "错误：%s" % e
+        if kind != expect:
+            issues.append("detect_kind 样例期望 %s，实际 %s（%s）" % (expect, kind, model))
+        if cap_kind != expect:
+            issues.append("caps_for 样例期望 %s，实际 %s（%s）" % (expect, cap_kind, model))
+        seen.add(kind)
+    missing = _KNOWN_PROTOCOLS - seen
+    if missing:
+        issues.append("缺少协议一致性样例：%s" % ", ".join(sorted(missing)))
+
+    return {"ok": not issues, "issues": issues,
+            "image_providers": sorted(image_providers),
+            "protocol_samples": sorted(seen)}
+
+
+# ------------------------------ 非计费连通性探测 ------------------------------
+#
+# 表单「测试连接」只回答「地址 / 协议 / 密钥看起来能不能通」，绝不创建生图任务。
+# 复用本文件既有的 detect_kind / check_native_endpoint / caps_for /
+# validate_capability_sources，保证探测与真实生图走的是同一套协议识别。
+
+# 云元数据 / 未指定地址：探测会带 Authorization 发请求，必须先挡住。
+# 回环与 RFC1918 内网不做一刀切禁用：应用明确支持自定义 / 局域网模型，
+# 且真实生图调用本身已允许用户配置这些地址，自检不应比正式调用更严。
+_PROBE_BLOCKED_HOSTS = {
+    "169.254.169.254", "metadata", "metadata.google.internal",
+    "100.100.100.200", "0.0.0.0", "::",
+}
+
+
+def _probe_metadata_host(host: str) -> bool:
+    """只拦云元数据与链路本地地址，放行本机 / 内网模型端点。"""
+    parts = host.split(".")
+    if len(parts) == 4 and all(p.isdigit() for p in parts):
+        a, b = int(parts[0]), int(parts[1])
+        return (a == 169 and b == 254) or (a == 100 and b == 100)
+    return host.startswith("fe80:")
+
+
+def validate_probe_url(base_url: str) -> str:
+    """校验探测地址；返回空串表示合法，否则返回可直接展示的中文原因。
+
+    仅 http/https；禁止 userinfo、query、fragment、空白字符；禁止云元数据
+    与未指定地址。本机 / 内网模型端点允许，地址会拼上 /models 并携带密钥，
+    认证头不得跨重定向。
+    """
+    b = (base_url or "").strip()
+    if not b:
+        return "接口地址不能为空"
+    if any(c.isspace() for c in b):
+        return "接口地址不允许包含空白字符"
+    try:
+        u = urlsplit(b)
+    except Exception:
+        return "接口地址格式非法"
+    if u.scheme.lower() not in ("http", "https"):
+        return "接口地址仅支持 http/https 协议"
+    if not u.netloc or not u.hostname:
+        return "接口地址缺少主机名"
+    if u.username or u.password or "@" in u.netloc:
+        return "接口地址不允许携带用户名/密码（userinfo）"
+    if u.query or u.fragment or "?" in b or "#" in b:
+        return "接口地址不允许携带查询串（query）或片段（fragment）"
+    host = (u.hostname or "").lower().strip(".")
+    if (host in _PROBE_BLOCKED_HOSTS or "metadata" in host
+            or _probe_metadata_host(host)):
+        return "接口地址不允许指向云元数据或未指定地址"
+    return ""
+
+
+def _scrub_probe_text(text, secret: str = "") -> str:
+    """探测错误脱敏：替换密钥明文、抹掉 URL 查询串与 Bearer 串。"""
+    s = str(text or "")
+    key = (secret or "").strip()
+    if key:
+        s = s.replace(key, "***")
+    s = re.sub(r"(https?://[^\s'\"<>]+?)\?[^\s'\"<>]*", r"\1?***", s)
+    s = re.sub(r"(Bearer\s+)[A-Za-z0-9_\-\.]{8,}", r"\1***", s)
+    return s[:300]
+
+
+def _probe_request_id(r, d) -> str:
+    """尽量透出上游 request_id 便于排查；取不到返回空串。"""
+    rid = ""
+    if isinstance(d, dict):
+        rid = d.get("request_id") or d.get("requestId") or ""
+    if not rid:
+        try:
+            h = getattr(r, "headers", {}) or {}
+            rid = (h.get("x-request-id") or h.get("X-Request-Id")
+                   or h.get("X-Request-ID") or "")
+        except Exception:
+            pass
+    return str(rid or "")
+
+
+def probe(provider: str, base_url: str, model: str, capability: str = "image",
+          api_key: str = "", timeout: int = 10) -> dict:
+    """非计费连通性探测：只验证「配置 + 协议 + 认证」，绝不创建生图任务。
+
+    - OpenAI 兼容协议：GET {base}/models 验证认证（follow_redirects=False，
+      避免 Authorization 被带到别的域）；严格检查状态码与 JSON 业务错误；
+    - kling / tokenhub / minimax 原生协议：没有免费的认证端点，返回
+      unverified（billable=false），连网络请求都不发；
+    - 全程不调用 generate() / _call_* 的创建任务接口，也不自动重试。
+    """
+    t0 = time.time()
+    cap_name = capability if capability in ("text", "image", "tts") else "image"
+    key = (api_key or "").strip()
+    try:
+        timeout = max(1, int(timeout or 10))
+    except (TypeError, ValueError):
+        timeout = 10
+
+    def _ms() -> int:
+        return int((time.time() - t0) * 1000)
+
+    def _ok(status: str, protocol: str, message: str) -> dict:
+        return {"ok": True,
+                "data": {"status": status, "protocol": protocol,
+                         "capability": cap_name, "billable": False,
+                         "latency_ms": _ms(),
+                         "message": _scrub_probe_text(message, key)},
+                "error": {}}
+
+    def _fail(code: str, message: str, protocol: str = "custom",
+              request_id: str = "") -> dict:
+        return {"ok": False, "data": {"status": "failed"},
+                "error": {"code": code, "message": _scrub_probe_text(message, key),
+                          "request_id": str(request_id or ""),
+                          "protocol": protocol}}
+
+    # 0) 空密钥不发任何请求（草稿路由也会先拦，这里再兜一层）
+    if not key:
+        return _fail("INVALID_KEY", "未填写 API Key / Token，无法验证认证")
+    # 1) 地址合法性：仅 http/https、无 userinfo/query/fragment、禁内网与元数据
+    issue = validate_probe_url(base_url)
+    if issue:
+        return _fail("INVALID_URL", issue)
+    # 2) 复用既有的协议识别 / 端点检查 / 能力矩阵 / 能力源一致性自检
+    try:
+        kind = detect_kind(provider, model, base_url)
+        cap = caps_for(provider, model, base_url)
+        check_native_endpoint(base_url)
+        src = validate_capability_sources()
+    except AIError as e:
+        return _fail(e.code, e.message)
+    except Exception as e:
+        return _fail("PROTOCOL_ERROR", "配置与协议识别失败：" + str(e))
+    protocol = str(cap.get("kind") or kind)
+    if not src.get("ok"):
+        return _fail("PROTOCOL_ERROR",
+                     "能力源自检未通过：" + "；".join(src.get("issues") or [])[:180],
+                     protocol)
+    if not str(model or "").strip():
+        return _fail("INVALID_MODEL", "模型 ID（model）不能为空", protocol)
+
+    # 3) 原生协议没有免费认证端点：只确认配置/协议，不发起任何计费请求
+    if protocol in ("kling", "tokenhub", "minimax"):
+        verb = {"image": "生图", "tts": "配音", "text": "文本"}.get(cap_name, "生图")
+        return _ok("unverified", protocol,
+                   "配置与协议识别通过，未发起会计费的%s请求" % verb)
+
+    # 4) OpenAI 兼容协议：用免费的 GET /models 验证认证，绝不碰创建任务接口
+    url = (base_url or "").strip().rstrip("/") + "/models"
+    headers = {"Authorization": "Bearer " + key, "Accept": "application/json"}
+    try:
+        r = httpx.get(url, headers=headers, timeout=timeout,
+                      follow_redirects=False)
+    except httpx.TimeoutException as e:
+        return _fail("TIMEOUT", "连接上游超时：" + str(e), protocol)
+    except Exception as e:
+        return _fail("PROVIDER_ERROR", "连接上游失败：" + str(e), protocol)
+    st = getattr(r, "status_code", 0)
+    try:
+        st_i = int(st or 0)
+    except (TypeError, ValueError):
+        st_i = 0
+    rid = _probe_request_id(r, None)
+    if 300 <= st_i < 400:
+        return _fail("PROTOCOL_ERROR",
+                     "上游要求重定向（HTTP %s），已拒绝跟随以避免凭据跨界" % st,
+                     protocol, rid)
+    if st_i in (401, 403):
+        return _fail("AUTH_FAILED", "认证失败（HTTP %s）：密钥无效或无权限" % st,
+                     protocol, rid)
+    if st_i == 429:
+        return _fail("RATE_LIMITED", "上游限流（HTTP 429），请稍后重试", protocol, rid)
+    if st_i != 200:
+        try:
+            body = (r.text or "")[:120]
+        except Exception:
+            body = ""
+        return _fail("PROVIDER_ERROR", "上游返回 HTTP %s：%s" % (st, body),
+                     protocol, rid)
+    try:
+        d = r.json()
+    except Exception:
+        return _fail("PROTOCOL_ERROR", "上游响应不是合法 JSON", protocol, rid)
+    if not isinstance(d, (dict, list)):
+        return _fail("PROTOCOL_ERROR", "上游响应 JSON 结构非法", protocol, rid)
+    rid = _probe_request_id(r, d if isinstance(d, dict) else None) or rid
+    try:
+        _check_body_error(d, "模型列表")
+    except AIError as e:
+        return _fail("PROTOCOL_ERROR", e.message, protocol, rid)
+    return _ok("connected", protocol,
+               "认证与协议识别通过（GET /models，未发起会计费请求）")
 
 
 def clamp_params(provider: str, model: str, params: dict,

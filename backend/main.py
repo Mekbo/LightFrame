@@ -25,7 +25,7 @@ import ipaddress
 from .core.config import (load_config, save_config, IMAGE_OUTPUT_DIR,
                           VIDEO_OUTPUT_DIR, output_dir_for)
 from .core import auth, policy
-from .api.auth import router as auth_router, current_user, fail
+from .api.auth import router as auth_router, current_user, fail, ok
 from .api.ai import router as ai_router
 from .api.material import router as material_router
 from .api.space import router as space_router
@@ -48,8 +48,15 @@ from .services import notify as notify_svc
 from .services import library as library_svc
 from .services import project as project_svc
 from .services import backup as backup_svc
+from .services import maintenance as maintenance_svc
 from .api.ai import ai_service as ai_svc
 from .services.taskmgr import TaskManager
+
+# 启动自检：模型能力两处描述（PROVIDERS / image_gen caps）不一致时只告警，不阻断启动。
+_MODEL_CAP_CHECK = image_gen_svc.validate_capability_sources()
+if not _MODEL_CAP_CHECK.get("ok"):
+    print("[WARN] 模型能力源不一致：" + "；".join(_MODEL_CAP_CHECK.get("issues") or []),
+          file=sys.stderr)
 
 BASE = Path(__file__).resolve().parent.parent
 # 兼容旧版：仍确保「文档/LightFrame/OutPut_*」存在（老配置的绝对路径可能仍指向此处）
@@ -152,7 +159,7 @@ def _idle_snapshot():
     """
     snap = dict(mgr.semaphore.snapshot())
     try:
-        running = backup_svc.running_count()
+        running = backup_svc.running_count() + maintenance_svc.active_count()
         if running:
             snap["active"] = int(snap.get("active") or 0) + running
     except Exception:
@@ -160,8 +167,27 @@ def _idle_snapshot():
     return snap
 
 
+def _cleanup_maintenance_task_records(tids):
+    """回收站产物已删除后，同步移除任务记录、重试快照与工程快照。"""
+    removed = 0
+    for tid in tids:
+        task = mgr.tasks.get(tid)
+        if not task or not task.get("deleted_at"):
+            continue
+        uid = str(task.get("owner_id") or "")
+        project_svc.remove(uid, tid)
+        retry_svc.remove(tid)
+        mgr.remove(tid)
+        space_svc.mark_dirty(uid)
+        removed += 1
+    return removed
+
+
 updater_svc.set_idle_probe(_idle_snapshot)
+maintenance_svc.set_task_cleanup(_cleanup_maintenance_task_records)
+maintenance_svc.set_task_source(lambda: list(mgr.tasks.values()))
 updater_svc.start_daemon()
+maintenance_svc.start_daemon()
 
 # 重启恢复：若上次是「正在重启」状态，说明服务已成功拉起，收敛为完成
 try:
@@ -554,6 +580,36 @@ def update_rollback():
         return updater_svc.rollback()
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+# ---------------- 每日自动清理维护：状态 / 配置 / 立即执行（仅管理员） ----------------
+
+@app.get("/api/admin/maintenance/status")
+def maintenance_status(request: Request):
+    """读取维护配置、最近执行状态和实际清理忙闲状态。"""
+    if cu(request).get("role") != "admin":
+        return fail("FORBIDDEN", "仅管理员可查看维护状态")
+    return ok(**maintenance_svc.status())
+
+
+@app.post("/api/admin/maintenance/config")
+def maintenance_config(request: Request, payload: dict = Body(default={})):
+    """保存维护配置；保留天数仍统一写入 notify.trash_keep_days。"""
+    if cu(request).get("role") != "admin":
+        return fail("FORBIDDEN", "仅管理员可修改维护配置")
+    try:
+        return ok(settings=maintenance_svc.update_settings(payload))
+    except ValueError as e:
+        return fail("INVALID_ARGUMENT", str(e), status=400)
+
+
+@app.post("/api/admin/maintenance/run-now")
+def maintenance_run_now(request: Request):
+    """管理员立即执行一次维护；忙碌时明确返回，不重复入队。"""
+    if cu(request).get("role") != "admin":
+        return fail("FORBIDDEN", "仅管理员可执行维护清理")
+    result = maintenance_svc.run_once("manual")
+    return ok(result=result, busy=bool(result.get("busy")))
 
 
 # ---------------- 开发者微信：公开只读 + 仅管理员写入 / 删除 ----------------
@@ -1105,6 +1161,34 @@ def star_task(tid: str, request: Request,
         value = True
     ok = mgr.star(tid, value)
     return {"ok": bool(ok), "starred": value}
+
+
+@app.post("/api/tasks/star-batch")
+def star_tasks_batch(request: Request, payload: dict = Body(default={})):
+    """批量星标 / 取消星标：按 owner_id 逐条校验，失败项单独列出。"""
+    user = cu(request)
+    ids = (payload or {}).get("ids") or []
+    if not isinstance(ids, list):
+        return fail("BAD_REQUEST", "ids 须为数组")
+    raw = (payload or {}).get("starred", True)
+    value = raw is True or str(raw).lower() in ("true", "1", "yes")
+    updated, skipped, failed = [], [], []
+    for tid in ids:
+        t = mgr.tasks.get(str(tid))
+        if not t or not policy.owns(t, user):
+            skipped.append(str(tid))
+            continue
+        try:
+            if mgr.star(str(tid), value):
+                updated.append(str(tid))
+            else:
+                failed.append(str(tid))
+        except Exception:
+            failed.append(str(tid))
+    if updated:
+        auth.audit(user, "task.star_batch", "count=%d,starred=%s" % (len(updated), value))
+    return {"ok": True, "starred": value, "updated": updated,
+            "skipped": skipped, "failed": failed}
 
 
 @app.get("/api/tasks/recycle")
@@ -2766,9 +2850,62 @@ def test_notify(request: Request):
 @app.get("/api/notify/log")
 def get_notify_log(request: Request):
     user = cu(request)
-    if user.get("role") != "admin":
-        return fail("FORBIDDEN", "仅管理员可查看发送记录")
-    return {"ok": True, "items": notify_svc.recent()}
+    uid = "" if user.get("role") == "admin" else str(user.get("id") or "")
+    rows = notify_svc.recent(limit=100, owner_id=uid)
+    # 用 _idx（原始日志下标），普通用户过滤后下标会错位，直接操作会错删他人记录
+    items = []
+    for i, x in enumerate(rows):
+        d = dict(x)
+        d["index"] = d.pop("_idx", i)
+        items.append(d)
+    return {"ok": True, "items": items}
+
+
+@app.post("/api/notify/delete")
+def delete_notify(request: Request, payload: dict = Body(default={})):
+    """删除一条通知记录：普通用户只能删自己的，管理员可删全部。"""
+    user = cu(request)
+    uid = "" if user.get("role") == "admin" else str(user.get("id") or "")
+    index = (payload or {}).get("index")
+    result = notify_svc.delete_log(index, uid)
+    if result.get("ok"):
+        auth.audit(user, "notify.delete", "index=%s" % index)
+    return result
+
+
+@app.post("/api/notify/delete-batch")
+def delete_notify_batch(request: Request, payload: dict = Body(default={})):
+    """批量删除通知记录：普通用户只能删自己的，管理员可删全部。"""
+    user = cu(request)
+    uid = "" if user.get("role") == "admin" else str(user.get("id") or "")
+    indices = (payload or {}).get("indices") or []
+    result = notify_svc.delete_logs(indices, uid)
+    if result.get("ok"):
+        auth.audit(user, "notify.delete_batch", "count=%s" % len(indices))
+    return result
+
+
+@app.post("/api/notify/clear")
+def clear_notify(request: Request):
+    """清空通知历史：普通用户只清自己的，管理员清全部。"""
+    user = cu(request)
+    uid = "" if user.get("role") == "admin" else str(user.get("id") or "")
+    result = notify_svc.clear_log(uid)
+    if result.get("ok"):
+        auth.audit(user, "notify.clear", "")
+    return result
+
+
+@app.post("/api/notify/retry")
+def retry_notify(request: Request, payload: dict = Body(default={})):
+    """重发一条失败的 webhook：普通用户只能重发自己的记录。"""
+    user = cu(request)
+    uid = "" if user.get("role") == "admin" else str(user.get("id") or "")
+    index = (payload or {}).get("index")
+    result = notify_svc.retry(index, uid)
+    if result.get("ok"):
+        auth.audit(user, "notify.retry", "index=%s" % index)
+    return result
 
 
 # ---------------- 工程包：实体导出 / 导入 ----------------
@@ -2802,6 +2939,41 @@ def export_project(tid: str, request: Request):
     fname = "LightFrame_Project_%s.zip" % project_svc._tid(tid)
     return Response(content=data, media_type="application/zip", headers={
         "Content-Disposition": 'attachment; filename="%s"' % fname})
+
+
+@app.post("/api/project/export-batch")
+def export_projects_batch(request: Request, payload: dict = Body(default={})):
+    """批量导出工程包：外层一个 zip，内含每个任务独立的工程包。"""
+    user = cu(request)
+    uid = str(user.get("id") or "")
+    if not uid:
+        return fail("FORBIDDEN", "请登录后导出工程包")
+    ids = (payload or {}).get("ids") or []
+    if not isinstance(ids, list) or not ids:
+        return fail("BAD_REQUEST", "请先勾选要导出的任务")
+    buf = io.BytesIO()
+    included, skipped = [], []
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as outer:
+        for tid in ids:
+            tid = str(tid)
+            t = mgr.tasks.get(tid)
+            if not t or not policy.owns(t, user):
+                skipped.append(tid)
+                continue
+            data = project_svc.export_bundle(uid, tid)
+            if not data:
+                skipped.append(tid)
+                continue
+            label = re.sub(r'[\\/:*?"<>|]', "_", str(t.get("label") or tid)).strip()[:60] or tid
+            outer.writestr("%s_%s.zip" % (label, project_svc._tid(tid)), data)
+            included.append(tid)
+    if not included:
+        return {"ok": False, "error": "所选任务均无工程快照或无权导出"}
+    auth.audit(user, "project.export_batch", "count=%d" % len(included))
+    return Response(content=buf.getvalue(), media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="LightFrame_Projects_%s.zip"'
+                               % datetime.now().strftime("%Y%m%d_%H%M%S"),
+        "X-Project-Count": str(len(included))})
 
 
 @app.post("/api/project/import")
@@ -2968,6 +3140,17 @@ def list_backup_files(request: Request, page: int = 1, page_size: int = 10):
             "page": page, "page_size": page_size, "total": total, "pages": pages}
 
 
+@app.get("/api/backup/storage-health")
+def backup_storage_health(request: Request):
+    """存储健康：各目录占用 + 任务已删但产物残留的孤儿文件（只读扫描）。"""
+    user = cu(request)
+    if user.get("role") != "admin":
+        return fail("FORBIDDEN", "仅管理员可查看存储健康")
+    with mgr._lock:
+        tasks = [dict(t) for t in mgr.tasks.values()]
+    return {"ok": True, "health": backup_svc.storage_health(tasks)}
+
+
 @app.get("/api/backup/file-download")
 def download_backup_file(request: Request, name: str = ""):
     """下载服务端历史备份文件；仅允许 backup_full_<MD5>.zip（兼容旧 32 位 ID 名）。"""
@@ -3039,13 +3222,47 @@ async def import_secrets(request: Request, file: UploadFile = File(...)):
     return {"ok": True, "message": "密钥已导入，重启服务后生效"}
 
 
+@app.post("/api/backup/plan")
+async def plan_restore(request: Request, file: UploadFile = File(...)):
+    """恢复预检（只读）：暂存上传副本，返回将覆盖什么 / 路径如何映射。"""
+    user = cu(request)
+    if user.get("role") != "admin":
+        return fail("FORBIDDEN", "仅管理员可预检备份")
+    backup_svc.stage_cleanup()
+    token = uuid.uuid4().hex
+    try:
+        staged = await asyncio.to_thread(backup_svc.stage_plan, token, file.file)
+        plan = await asyncio.to_thread(backup_svc.inspect, staged)
+    except Exception as e:
+        backup_svc.discard_plan(token)
+        return {"ok": False, "error": "预检失败：%s" % e}
+    if not plan:
+        backup_svc.discard_plan(token)
+        return {"ok": False, "error": "不是有效的光影工坊备份包，或格式版本不匹配（未改动任何数据）"}
+    auth.audit(user, "backup.plan", "token=%s,files=%d" % (token, plan.get("file_count") or 0))
+    return {"ok": True, "token": token, "plan": plan}
+
+
 @app.post("/api/backup/restore")
-async def restore_backup(request: Request, file: UploadFile = File(...)):
-    """受理恢复：后台线程校验 + 回滚 + 覆盖，立即返回 op id；前端轮询进度。"""
+async def restore_backup(request: Request, file: Optional[UploadFile] = File(None), token: str = Form("")):
+    """受理恢复：后台线程校验 + 回滚 + 覆盖，立即返回 op id；前端轮询进度。
+
+    优先用预检暂存的副本（避免重复上传 700MB）；无 token 时兼容旧的直接上传。
+    """
     user = cu(request)
     if user.get("role") != "admin":
         return fail("FORBIDDEN", "仅管理员可恢复备份")
-    raw = await file.read()
+    staged = backup_svc.staged_path(token) if token else None
+    try:
+        if staged is not None:
+            raw = await asyncio.to_thread(staged.read_bytes)
+            backup_svc.discard_plan(token)
+        elif file is not None:
+            raw = await file.read()
+        else:
+            return {"ok": False, "error": "缺少备份文件或预检令牌"}
+    except Exception as e:
+        return {"ok": False, "error": "读取备份文件失败：%s" % e}
     op = uuid.uuid4().hex
     uid = str(user.get("id") or "")
     who = dict(user)

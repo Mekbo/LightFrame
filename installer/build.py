@@ -153,8 +153,8 @@ def build_app():
     for sub in ("templates", "video_templates", "prompt_templates"):
         (backend / sub).mkdir(parents=True, exist_ok=True)
 
-    (app / "static").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT / "static" / "index.html", app / "static" / "index.html")
+    # 页面样式与脚本已外置到 static/css、static/js，整目录复制，避免漏带新资源
+    shutil.copytree(ROOT / "static", app / "static", dirs_exist_ok=True)
 
     # ffmpeg：直接用已验证的 imageio-ffmpeg 内置二进制，放到应用首选路径
     import imageio_ffmpeg

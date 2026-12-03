@@ -51,6 +51,11 @@ BACKUP_RECYCLE_DIR = BASE_DIR / "data" / "_backup_recycle"
 BACKUP_RECYCLE_INDEX = CONFIG_DIR / "backup_recycle.json"
 _BACKUP_RE_LOCK = threading.RLock()
 
+# 恢复预检暂存区：只放待确认的上传副本，不碰任何业务数据。
+# 预检通过 → 恢复受理时直接取走并清理；用户取消 / 超时由 stage_cleanup() 回收。
+PLAN_DIR = BASE_DIR / "data" / "_backup_plan"
+PLAN_TTL = 3600
+
 
 def valid_backup_name(name) -> bool:
     """文件名合法性：新格式或旧格式，杜绝任意路径穿越。"""
@@ -440,6 +445,251 @@ def parse(data: bytes, op: str = "") -> tuple[dict, dict[str, bytes]] | None:
         return None
 
 
+# ---------------- 恢复预检（只读，零写入业务数据） ----------------
+#
+# 预检回答三个问题：包里有什么、会覆盖什么、旧机路径怎么映射。
+# 全程只读取上传副本与现有文件是否存在，不创建 / 修改 / 删除任何业务文件。
+
+def _plan_target(arc: str) -> Path:
+    rel = arc[len("payload/"):] if arc.startswith("payload/") else arc
+    return BASE_DIR / rel
+
+
+def _plan_safe(target: Path) -> bool:
+    try:
+        target.resolve().relative_to(BASE_DIR.resolve())
+        return True
+    except Exception:
+        return False
+
+
+def inspect(data) -> dict | None:
+    """只解析 manifest 与 zip 目录，逐文件 SHA256 校验留给真正恢复阶段。"""
+    try:
+        zf = zipfile.ZipFile(data if isinstance(data, (str, Path)) else io.BytesIO(data))
+    except Exception:
+        return None
+    with zf:
+        try:
+            names = zf.namelist()
+            if "manifest.json" not in names:
+                return None
+            for n in names:
+                if n.startswith("/") or ".." in n.split("/") or "\\" in n:
+                    return None
+                if n != "manifest.json" and not n.startswith("payload/"):
+                    return None
+            mf = json.loads(zf.read("manifest.json").decode("utf-8"))
+            if mf.get("format") != FORMAT or int(mf.get("version") or 0) != VERSION:
+                return None
+            listed = [f for f in (mf.get("files") or []) if isinstance(f, dict)]
+        except Exception:
+            return None
+
+        entries = []
+        groups: dict[str, dict] = {}
+        conflicts = []
+        unsafe = []
+        total_bytes = 0
+        for f in listed:
+            arc = str(f.get("path") or "")
+            if not arc.startswith("payload/"):
+                continue
+            size = int(f.get("size") or 0)
+            target = _plan_target(arc)
+            safe = _plan_safe(target)
+            total_bytes += size
+            entries.append({"path": arc, "size": size, "target": str(target), "safe": safe})
+            top = arc[len("payload/"):].split("/", 1)[0] or "其它"
+            g = groups.setdefault(top, {"files": 0, "bytes": 0})
+            g["files"] += 1
+            g["bytes"] += size
+            if not safe:
+                unsafe.append(arc)
+            else:
+                try:
+                    if target.is_file():
+                        conflicts.append({"path": arc, "size": size, "target": str(target)})
+                except Exception:
+                    pass
+
+        old_base = str(mf.get("base_dir") or "")
+        old_posix = str(mf.get("base_dir_posix") or "")
+        new_win = str(BASE_DIR.resolve())
+        new_posix = Path(BASE_DIR).as_posix()
+        need_remap = bool((old_base and old_base != new_win) or
+                          (old_posix and old_posix != new_posix))
+        remap_count = 0
+        if need_remap:
+            for e in entries:
+                if Path(e["path"]).suffix.lower() not in _TEXT_EXTS:
+                    continue
+                try:
+                    raw = zf.read(e["path"])
+                except Exception:
+                    continue
+                if _remap_paths(raw, e["path"], old_base, old_posix) != raw:
+                    remap_count += 1
+
+        conflicts.sort(key=lambda x: x.get("size") or 0, reverse=True)
+        warnings = [
+            "模型密钥不包含在主备份包内，迁移后请用「导出 / 导入模型密钥」单独处理",
+            "恢复完成后需重启服务使配置与任务记录生效",
+        ]
+        if need_remap:
+            warnings.append("检测到导出机安装目录与当前不同，文本内容中的绝对路径将按新目录重映射")
+        elif not old_base:
+            warnings.append("早期备份包无安装目录记录，将按 space / data / config 锚点兜底重映射")
+        else:
+            warnings.append("同机恢复：文本内容按字节还原，不做路径改写")
+        if unsafe:
+            warnings.append("有 %d 个越界条目将被跳过（不会写到安装目录之外）" % len(unsafe))
+
+        return {
+            "ok": True,
+            "created_at": str(mf.get("created_at") or ""),
+            "old_base": old_base,
+            "old_base_posix": old_posix,
+            "target_base": new_win,
+            "target_base_posix": new_posix,
+            "need_remap": need_remap,
+            "file_count": len(entries),
+            "bytes": total_bytes,
+            "groups": [{"name": k, **v} for k, v in
+                       sorted(groups.items(), key=lambda kv: kv[1]["bytes"], reverse=True)],
+            "conflict_count": len(conflicts),
+            "conflict_bytes": sum(int(x.get("size") or 0) for x in conflicts),
+            "conflict_sample": conflicts[:8],
+            "unsafe_count": len(unsafe),
+            "unsafe_sample": unsafe[:8],
+            "remap_count": remap_count,
+            "warnings": warnings,
+        }
+
+
+def stage_plan(token: str, fh) -> Path:
+    """把上传副本落到暂存区；预检与正式恢复共用，避免重复上传。"""
+    if not re.fullmatch(r"[0-9a-f]{32}", str(token or "")):
+        raise ValueError("预检令牌不合法")
+    PLAN_DIR.mkdir(parents=True, exist_ok=True)
+    p = PLAN_DIR / ("%s.zip" % token)
+    with p.open("wb") as out:
+        shutil.copyfileobj(fh, out, length=1024 * 1024)
+    return p
+
+
+def staged_path(token: str) -> Path | None:
+    if not re.fullmatch(r"[0-9a-f]{32}", str(token or "")):
+        return None
+    p = PLAN_DIR / ("%s.zip" % token)
+    if not p.is_file():
+        return None
+    if time.time() - p.stat().st_mtime > PLAN_TTL:
+        try:
+            p.unlink()
+        except Exception:
+            pass
+        return None
+    return p
+
+
+def discard_plan(token: str):
+    p = staged_path(token)
+    if p is not None:
+        try:
+            p.unlink()
+        except Exception:
+            pass
+
+
+def stage_cleanup() -> int:
+    """回收超时未确认的预检暂存副本。"""
+    PLAN_DIR.mkdir(parents=True, exist_ok=True)
+    cutoff = time.time() - PLAN_TTL
+    removed = 0
+    for p in PLAN_DIR.glob("*.zip"):
+        try:
+            if p.stat().st_mtime < cutoff:
+                p.unlink()
+                removed += 1
+        except Exception:
+            pass
+    return removed
+
+
+# ---------------- 存储健康看板 ----------------
+
+def _dir_usage(path: Path) -> dict:
+    total, count = 0, 0
+    if path.is_file():
+        try:
+            return {"bytes": path.stat().st_size, "files": 1}
+        except Exception:
+            return {"bytes": 0, "files": 0}
+    if not path.is_dir():
+        return {"bytes": 0, "files": 0}
+    for root, dirs, files in os.walk(str(path)):
+        dirs[:] = [d for d in dirs if not d.startswith("_backup")]
+        for name in files:
+            try:
+                total += (Path(root) / name).stat().st_size
+                count += 1
+            except Exception:
+                pass
+    return {"bytes": total, "files": count}
+
+
+def storage_health(tasks: list[dict] | None = None) -> dict:
+    """汇总各类数据占用，并扫描「任务已删但产物仍在」的孤儿文件。"""
+    groups: dict[str, dict] = {}
+    for src, prefix in SOURCES:
+        top = prefix.split("/", 1)[0]
+        g = groups.setdefault(top, {"bytes": 0, "files": 0})
+        u = _dir_usage(src)
+        g["bytes"] += u["bytes"]
+        g["files"] += u["files"]
+
+    expected: set[str] = set()
+    for t in tasks or []:
+        out = str(t.get("out_dir") or "")
+        if not out:
+            continue
+        for name in (t.get("outputs") or []):
+            try:
+                expected.add(str((Path(out) / str(name)).resolve()))
+            except Exception:
+                pass
+
+    orphans = []
+    try:
+        for p in (BASE_DIR / "space").rglob("*"):
+            if not p.is_file():
+                continue
+            if not any(part.startswith("OutPut_") for part in p.parts):
+                continue
+            try:
+                if str(p.resolve()) in expected:
+                    continue
+                orphans.append({"path": str(p.relative_to(BASE_DIR)),
+                                "bytes": p.stat().st_size})
+            except Exception:
+                pass
+    except Exception:
+        pass
+    orphans.sort(key=lambda x: x.get("bytes") or 0, reverse=True)
+
+    return {
+        "groups": [{"name": k, **v} for k, v in
+                   sorted(groups.items(), key=lambda kv: kv[1]["bytes"], reverse=True)],
+        "exports": _dir_usage(EXPORT_DIR),
+        "recycle": _dir_usage(BACKUP_RECYCLE_DIR),
+        "plan_staging": _dir_usage(PLAN_DIR),
+        "orphan_count": len(orphans),
+        "orphan_bytes": sum(x["bytes"] for x in orphans),
+        "orphan_sample": orphans[:8],
+    }
+
+
 # ---------------- 恢复时的绝对路径重映射（移机兼容） ----------------
 #
 # 备份包内路径是 payload/ 相对路径，恢复落点由 BASE_DIR 决定，包结构本身
@@ -786,7 +1036,11 @@ def purge_backup_file(name) -> bool:
 
 
 def cleanup_backup_recycle(days: int) -> int:
-    """按保留天数清理回收站中的备份文件；days<=0 清空全部。返回清理数量。"""
+    """按保留天数清理回收站备份；days<=0 清空全部，返回物理删除数量。
+
+    时间缺失或损坏的条目一律保留；只有 unlink 成功才移除索引并计数，
+    避免文件仍被占用时丢失索引、下一次维护再也无法回收。
+    """
     d = max(0, int(days or 0))
     cutoff = datetime.now() - timedelta(days=d) if d else None
     with _BACKUP_RE_LOCK:
@@ -794,14 +1048,17 @@ def cleanup_backup_recycle(days: int) -> int:
         keep, removed = [], 0
         for x in items:
             dt = _parse_dt(x.get("deleted_at"))
-            if cutoff is None or dt is None or dt <= cutoff:
-                name = str(x.get("name") or "")
+            name = str(x.get("name") or "")
+            # 手动 days=0 表示清空全部；自动清理在时间未知时仍必须保守保留。
+            if name and (cutoff is None or (dt is not None and dt <= cutoff)):
                 try:
                     (BACKUP_RECYCLE_DIR / name).unlink(missing_ok=True)
                 except Exception:
-                    pass
+                    keep.append(x)
+                    continue
                 removed += 1
             else:
                 keep.append(x)
-        _save_recycle_index(keep)
+        if removed:
+            _save_recycle_index(keep)
         return removed

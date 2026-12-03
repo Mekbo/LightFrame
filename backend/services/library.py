@@ -107,33 +107,63 @@ def parse_deleted_at(value) -> datetime | None:
         return None
 
 
-def cleanup(keep_days: int) -> tuple[list[str], int]:
-    """按保留天数清理全部用户的回收站产物。
+def cleanup(keep_days: int, tasks: list[dict] | None = None) -> tuple[list[str], int]:
+    """按保留天数清理全部用户的回收站产物与已失效的任务条目。
 
     返回 (被清理的 tid 列表, 释放文件数)。任务记录由调用方随后移除，
     以便统一 persist / 审计。keep_days<=0 表示清空全部。
+
+    tasks 为任务记录快照。传入后，即使产物目录已经缺失，只要 deleted_at
+    超过保留天数也会返回该 tid，避免回收站列表里的任务记录永远清不掉。
     """
     days = max(0, int(keep_days or 0))
     cutoff = datetime.now() - timedelta(days=days) if days else None
-    removed, files = [], 0
-    if not RECYCLE_ROOT.exists():
-        return removed, files
-    for ud in RECYCLE_ROOT.iterdir():
-        if not ud.is_dir():
-            continue
-        for d in ud.iterdir():
-            if not d.is_dir():
+
+    def expired(value) -> bool:
+        dt = parse_deleted_at(value)
+        if dt is None:
+            return False
+        if dt.tzinfo is not None:
+            dt = dt.astimezone().replace(tzinfo=None)
+        return cutoff is None or dt <= cutoff
+
+    # tid -> (uid, deleted_at)；任务记录与物理目录合并去重。
+    candidates: dict[str, tuple[str, object]] = {}
+    for task in tasks or []:
+        tid = str(task.get("id") or "")
+        deleted_at = task.get("deleted_at")
+        if tid and deleted_at and expired(deleted_at):
+            candidates[tid] = (str(task.get("owner_id") or ""), deleted_at)
+
+    if RECYCLE_ROOT.exists():
+        for ud in RECYCLE_ROOT.iterdir():
+            if not ud.is_dir():
                 continue
+            for d in ud.iterdir():
+                if not d.is_dir():
+                    continue
+                try:
+                    meta = json.loads((d / "_recycle_meta.json").read_text(encoding="utf-8"))
+                    deleted_at = meta.get("deleted_at")
+                except Exception:
+                    deleted_at = None
+                # 自动清理必须保守：时间未知的条目不删，删除失败也不报告成功。
+                if cutoff is not None and not expired(deleted_at):
+                    continue
+                candidates.setdefault(d.name, (ud.name, deleted_at))
+
+    removed, files = [], 0
+    for tid, (uid, _deleted_at) in candidates.items():
+        d = recycle_dir(uid, tid)
+        if d.exists():
             try:
-                meta = json.loads((d / "_recycle_meta.json").read_text(encoding="utf-8"))
-                deleted_at = parse_deleted_at(meta.get("deleted_at"))
+                count = sum(len(fs) for _root, _dirs, fs in os.walk(str(d)))
+                shutil.rmtree(str(d))
+                files += count
             except Exception:
-                deleted_at = None
-            if cutoff is None or deleted_at is None or deleted_at <= cutoff:
-                for _root, _dirs, fs in os.walk(str(d)):
-                    files += len(fs)
-                shutil.rmtree(str(d), ignore_errors=True)
-                removed.append(d.name)
+                continue
+        # 目录本就不存在也算清理成功，让调用方移除残留任务记录。
+        removed.append(tid)
     return removed, files
 
 

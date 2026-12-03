@@ -1,3 +1,4 @@
+import copy
 import json
 import re
 from pathlib import Path
@@ -38,6 +39,12 @@ DEFAULTS = {
     "update_install_mode": "manual",
     # 自动安装/重启时段：any=全天 / night=仅 22:00–06:00（默认全天）
     "update_auto_window": "any",
+    # 每日自动清理维护：默认关闭；保留天数统一复用 notify.trash_keep_days。
+    "maintenance": {
+        "cleanup_enabled": False,
+        "cleanup_time": "03:00",
+        "run_on_start": False,
+    },
     # 开发者微信：公开只读展示，仅管理员可写入 / 删除。
     # developer_wechat = 微信号（展示 / 复制用，纯文本二维码扫码后需手动搜索添加）；
     # developer_wechat_link = 微信「我的二维码」解码出的名片链接（u.wechat.com 等），
@@ -163,7 +170,8 @@ DEFAULTS = {
 
 
 def deep_merge(base: dict, override: dict) -> dict:
-    out = dict(base)
+    # 深拷贝基准，避免合并用户配置时污染 DEFAULTS 等共享嵌套字典。
+    out = copy.deepcopy(base)
     for k, v in (override or {}).items():
         if k in out and isinstance(out[k], dict) and isinstance(v, dict):
             out[k] = deep_merge(out[k], v)

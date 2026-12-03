@@ -7,6 +7,31 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent.parent  # backend/services -> 项目根
 TASKS_FILE = BASE / "config" / "tasks.json"
+SCHEMA_FILE = BASE / "config" / "schema_version.json"
+
+# 任务记录结构版本。新增持久化字段时：在这里补默认值、版本号 +1，
+# 由一次 migrate() 集中补齐旧任务，不再到处散落 setdefault。
+SCHEMA_VERSION = 2
+TASK_FIELD_DEFAULTS = {
+    "owner_id": "", "download_count": 0, "seq": 0,
+    "starred": False, "deleted_at": "", "template_id": "", "template_name": "",
+}
+
+
+def schema_version() -> int:
+    try:
+        return int(json.loads(SCHEMA_FILE.read_text(encoding="utf-8")).get("version") or 0)
+    except Exception:
+        return 0
+
+
+def write_schema_version(version: int):
+    try:
+        SCHEMA_FILE.parent.mkdir(parents=True, exist_ok=True)
+        SCHEMA_FILE.write_text(json.dumps({"version": int(version)}, ensure_ascii=False),
+                               encoding="utf-8")
+    except Exception:
+        pass
 
 
 class _Ticket:
@@ -190,18 +215,25 @@ class TaskManager:
                 data = json.loads(TASKS_FILE.read_text(encoding="utf-8"))
                 for tid, t in data.items():
                     if t.get("status") in self.FINAL_STATES:
-                        # 旧数据无归属，标为 legacy：仅管理员可见，不自动认领
-                        t.setdefault("owner_id", "")
-                        t.setdefault("download_count", 0)
-                        t.setdefault("seq", 0)
-                        # 成品库字段（旧任务兼容默认值）
-                        t.setdefault("starred", False)
-                        t.setdefault("deleted_at", "")
-                        t.setdefault("template_id", "")
-                        t.setdefault("template_name", "")
+                        # 字段默认值集中在 TASK_FIELD_DEFAULTS，由 migrate() 统一补齐
                         self.tasks[tid] = t
         except Exception:
             pass
+        self.migrate()
+
+    def migrate(self):
+        """集中补齐历史任务缺失字段，并写入 schema 版本；无需再逐处 setdefault。"""
+        changed = False
+        with self._lock:
+            for t in self.tasks.values():
+                for key, default in TASK_FIELD_DEFAULTS.items():
+                    if key not in t:
+                        t[key] = default
+                        changed = True
+            if changed:
+                self.persist()
+            if schema_version() != SCHEMA_VERSION:
+                write_schema_version(SCHEMA_VERSION)
 
     def persist(self):
         """仅持久化终态任务，保持文件精简。"""
@@ -219,19 +251,20 @@ class TaskManager:
         """注册新任务：记录创建时间、下载计数、全局提交序号（FIFO 依据）。"""
         with self._lock:
             self._seq += 1
-            self.tasks[tid] = {
+            rec = {
                 "id": tid, "kind": kind, "total": total, "out_dir": out_dir,
                 "owner_id": owner_id,   # 不可变账户 id：任务/产物归属的唯一依据
                 "created_at": datetime.now().isoformat(),
-                "download_count": 0, "last_download_at": None,
+                "last_download_at": None,
                 "seq": self._seq,
                 "processed": 0, "percent": 0, "status": "pending",
                 "stage": "准备中", "log": "", "outputs": [],
                 "started_at": None,   # 进入 running 时记录开始时间（前端据此估算剩余倒计时）
-                # 成品库字段：星标 / 软删除时间 / 生成时所用模板 id（供反查）
-                "starred": False, "deleted_at": "", "template_id": "",
-                "template_name": "",
             }
+            # 新增持久化字段只需改 TASK_FIELD_DEFAULTS，新任务与旧任务同源
+            for key, default in TASK_FIELD_DEFAULTS.items():
+                rec.setdefault(key, default)
+            self.tasks[tid] = rec
             self.persist()
 
     def tag(self, tid, template_id="", template_name=""):
