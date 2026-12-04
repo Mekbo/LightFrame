@@ -31,7 +31,7 @@ from datetime import datetime, timedelta
 from ..core.config import CONFIG_DIR, load_config, save_config
 
 APP_NAME = "光影工坊"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 RELEASE_DATE = "2026-12-04"
 REPO_URL = "https://github.com/Mekbo/LightFrame.git"
 REPO_WEB = "https://github.com/Mekbo/LightFrame"
@@ -52,10 +52,20 @@ _NET_BACKOFF = 0.6       # 重试间隔基数（秒），逐次递增
 _lock = threading.Lock()
 _LAST_SSL_MODE = "default"   # 最近一次成功的证书策略，供状态接口展示诊断
 # 构建标记：一旦错误信息里出现它，即证明本版本代码已被加载（用于排查"替换后未重启"）
-BUILD_TAG = "v1.1.0-ux-20261204"
+BUILD_TAG = "v1.1.1-guide-20261204"
 
 # 本地功能更新日志（随版本发布维护；远端 Release 说明另行展示）
 CHANGELOG = [
+    {
+        "version": "1.1.1",
+        "date": "2026-12-04",
+        "title": "此次功能更新：引导式操作说明 / 页面清爽度优化",
+        "items": [
+            "引导式操作说明：图片处理、文案生产、视频创作、模板中心与全局设置里的固定说明文字收进「?」图标，鼠标指向或键盘聚焦时弹出详情浮层，文案可选中复制，鼠标移开自动收起",
+            "浮层智能定位：浮层挂到页面顶层并按视口剩余空间自动选择弹出方向（下/上/右/左），靠边时自动翻转并夹紧在可视区域内，不再被面板卡片遮挡",
+            "状态提示保护：通知记录、选题与脚本数量、webhook 结果等运行时数据保持原样显示，不会被误收进浮层；通知历史统一由「任务管理 → 通知消息」管理，全局设置页不再重复展示",
+        ],
+    },
     {
         "version": "1.1.0",
         "date": "2026-12-04",

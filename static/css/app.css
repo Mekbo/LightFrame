@@ -1129,3 +1129,30 @@
 #maintenanceStatus{color:var(--muted)}
 #maintenanceStatus.err{color:#c0392b}
 #imgBatchResult:not(:empty),#vidBatchResult:not(:empty){padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#f6f8fb;color:var(--blue)}
+
+/* ============ Phase 0 · 引导式说明（静态注释收进 ? 图标） ============
+   设计：小字说明默认不占版面，只在标题/控件旁留一个 ? 图标；
+   鼠标指向图标（或键盘聚焦）弹出详情浮层，文案可选中复制；
+   鼠标移到页面空白区即隐藏；浮层自动避让视口边缘，不遮挡操作按钮。 */
+.guide{position:relative;display:inline-flex;align-items:center;vertical-align:middle;margin:0 0 0 4px;line-height:1}
+.guide-block{display:flex}
+.guide-icon{display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;border:1px solid #d9c48a;background:#fffdf7;color:#9a6b18;font-size:calc(11px * var(--fs));font-weight:700;line-height:1;cursor:help;user-select:none;white-space:nowrap;transition:background .15s,border-color .15s,color .15s}
+.guide-icon .guide-q{display:inline-flex;align-items:center;justify-content:center;width:12px;height:12px;flex:none;border-radius:50%;border:1px solid currentColor;font-size:9px;line-height:1}
+.guide-long .guide-icon{padding:0 8px 0 5px}
+.guide:hover .guide-icon,.guide.active .guide-icon,.guide:focus-within .guide-icon{background:#f7e9c8;border-color:#b98a2e;color:#7a5410}
+.guide-icon:focus{outline:2px solid #c9962f;outline-offset:2px}
+/* 浮层挂到 body 上、用 fixed 定位：彻底绕开面板的 overflow 裁剪与层叠上下文。
+   left/top 由 JS 按视口剩余空间计算（下→上→右→左，选空间最充裕的方向）。 */
+.guide-pop{position:fixed;left:0;top:0;z-index:2147483000;width:min(360px,78vw);max-height:min(60vh,440px);overflow:auto;padding:12px 14px;border:1px solid #eaddb8;border-radius:11px;background:#fff;box-shadow:0 10px 30px rgba(60,40,10,.16);color:var(--ink);font-size:calc(12px * var(--fs));font-weight:400;line-height:1.75;text-align:left;white-space:normal;user-select:text;cursor:text;display:none;pointer-events:none}
+.guide-pop.show{display:block;pointer-events:auto}
+/* 桥接图标与浮层之间的空隙：鼠标经过时不闪退，能顺利移进浮层选中复制。
+   方向由 JS 写入 data-dir，四个方向都补一条 9px 透明桥。 */
+.guide-pop::before{content:"";position:absolute}
+.guide-pop[data-dir="down"]::before{left:0;right:0;top:-9px;height:9px}
+.guide-pop[data-dir="up"]::before{left:0;right:0;bottom:-9px;height:9px}
+.guide-pop[data-dir="right"]::before{top:0;bottom:0;left:-9px;width:9px}
+.guide-pop[data-dir="left"]::before{top:0;bottom:0;right:-9px;width:9px}
+.guide-pop .guide-h{display:block;font-weight:700;color:#8a5a00;margin-bottom:5px;font-size:calc(12px * var(--fs))}
+.guide-pop .guide-body{display:block;margin:0!important;font-size:inherit!important;font-weight:400!important;color:inherit!important;line-height:1.75!important}
+.guide-pop .guide-body + .guide-body{margin-top:8px!important;padding-top:8px;border-top:1px dashed #f0e4c8}
+.guide-pop b,.guide-pop strong{color:#8a5a00;font-weight:700}

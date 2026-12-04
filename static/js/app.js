@@ -420,6 +420,8 @@ function activateTool(tool, fromMenu, skipPersist){
   if(tool==='notify') loadNotifyPanel();
   if(tool==='backup') resumeBackupJob();
   if(tool==='update'){ loadUpdateStatus(false); loadUpdateInstallStatus(); }
+  // 注意：不在面板切换时重复扫描 hint。通知列表/选题库/脚本列表里的 .hint 是异步渲染的动态状态
+  // （数量、webhook 结果等），补调用会把它们误包装成 ? 图标。静态说明只需在启动时包装一次。
   if(fromMenu) focusWorkspace('panel');
   if(!skipPersist) saveLastView({kind:'tool', tool:tool, filter:(tool==='tasks'?(taskFilter||''):'')});
 }
@@ -6397,9 +6399,144 @@ async function bootstrap(){
   if(!systemInitialized) openAuth('Init');  // 首次运行强制引导设置管理员
 }
 
+/* ===================== Phase 0 · 引导式说明（静态注释收进 ? 图标） =====================
+   只处理五个应用面板内「无 id、非 lan-only-hint、非 tc-help-body 内」的静态说明：
+   这些是固定文案，移进浮层后不影响任何 JS 写入；带 id 的节点一律保留（动态反馈零风险）。
+   原 hint 节点整体移入浮层（不重建），innerHTML 与可选中性保留，文案可复制。
+   幂等：处理过的节点打 data-guide-done 标记；面板切换后再调用不会重复包装。 */
+const GUIDE_SCOPES = [
+  'panel-convert','panel-crop','panel-watermark','panel-resize','panel-text','panel-live','panel-aigen',
+  'panel-material','panel-video','panel-template-center','panel-general'
+];
+/* 动态状态禁区：这些容器/文本里的 .hint 是运行时数据（数量、webhook 结果、进度、错误），
+   绝不能收进浮层。启动时它们多数还没渲染，但保留名单做双保险。 */
+const GUIDE_SKIP_CONTAINERS = '.nc-list,.nc-row,#ncList,#npList,.mlib-list,.mlib-row,.m-script-list,.ms-row,.mvrow,#backupFileList,#storageHealthBox,#recycleList,.recycle-row,.notify-page,#tpv_body,#ptpl_highlight,#ptplUse_highlight';
+// 注意：只匹配动态状态的确切开头，不能写成泛化的 webhook/浏览器通知——
+// 全局设置里有一条静态说明正是以「浏览器通知：在本机弹出…」开头，会被误伤。
+const GUIDE_DYNAMIC_RE = /^(已选|共\s*\d|剩余|加载中|加载失败|暂无|完成|失败|webhook HTTP|webhook 失败|浏览器通知\s*·|扫描中|发现\s*\d|✓|✗|—\s*未)/;
+/* 浮层定位：按「下→上→右→左」选空间最充裕且能容纳浮层的方向；都不够则选空间最大者并夹紧到视口内。 */
+function guidePlace(wrap, pop){
+  const anchor = wrap.querySelector('.guide-icon') || wrap;
+  const r = anchor.getBoundingClientRect();
+  if(!r.width && !r.height) return;
+  pop.style.visibility = 'hidden';
+  pop.classList.add('show');
+  const pw = pop.offsetWidth, ph = pop.offsetHeight;
+  const vw = window.innerWidth, vh = window.innerHeight, gap = 9, pad = 10;
+  const room = {
+    down:  vh - r.bottom - gap - pad,
+    up:    r.top - gap - pad,
+    right: vw - r.right - gap - pad,
+    left:  r.left - gap - pad
+  };
+  const order = ['down','up','right','left'];
+  let dir = order.find(d => (d==='down'||d==='up') ? room[d] >= ph : room[d] >= pw);
+  if(!dir) dir = order.reduce((a,b)=> room[b] > room[a] ? b : a);
+  let left, top;
+  if(dir==='down' || dir==='up'){
+    left = Math.min(Math.max(pad, r.left), Math.max(pad, vw - pw - pad));
+    top  = dir==='down' ? Math.min(r.bottom + gap, Math.max(pad, vh - ph - pad))
+                        : Math.max(pad, r.top - ph - gap);
+    // 上下都放不下时（浮层比视口还高），强行贴视口顶部保证可见
+    if(top < pad) top = pad;
+  }else{
+    left = dir==='right' ? Math.min(r.right + gap, Math.max(pad, vw - pw - pad))
+                         : Math.max(pad, r.left - pw - gap);
+    top  = Math.min(Math.max(pad, r.top - 8), Math.max(pad, vh - ph - pad));
+  }
+  pop.style.left = Math.round(left) + 'px';
+  pop.style.top  = Math.round(top) + 'px';
+  pop.dataset.dir = dir;
+  pop.style.visibility = '';
+  pop._open = true;
+}
+function guideHide(pop){ pop.classList.remove('show'); pop._open = false; }
+function guideMake(el){
+  if(el.dataset.guideDone === '1') return;
+  if(el.id) return;                                     // 动态/状态节点：保留原样
+  if(el.classList.contains('lan-only-hint')) return;    // 在线模式条件提示：保留原样
+  if(el.closest('.tc-help-body')) return;               // 模板中心已折叠说明区：保留原样
+  if(el.closest(GUIDE_SKIP_CONTAINERS)) return;         // 动态列表容器：保留原样
+  const txt = (el.textContent||'').replace(/\s+/g,' ').trim();
+  if(!txt || txt.length < 4) return;
+  if(GUIDE_DYNAMIC_RE.test(txt)) return;                // 数量/状态类文本：保留原样
+  // 只包装「纯说明」：内部若含交互控件则跳过，避免把按钮搬进浮层
+  if(el.querySelector('button, input, select, textarea, a, label')) return;
+  const long = txt.length >= 40;
+  const wrap = document.createElement('span');
+  wrap.className = 'guide' + (long ? ' guide-long' : '') + (el.tagName === 'DIV' ? ' guide-block' : '');
+  const icon = document.createElement('span');
+  icon.className = 'guide-icon';
+  icon.tabIndex = 0;
+  icon.setAttribute('role','button');
+  icon.setAttribute('aria-label', long ? '查看使用说明' : '查看提示');
+  icon.innerHTML = '<span class="guide-q">?</span>' + (long ? '<span>说明</span>' : '');
+  const pop = document.createElement('span');
+  pop.className = 'guide-pop';
+  if(long){
+    const h = document.createElement('span');
+    h.className = 'guide-h';
+    h.textContent = '使用说明';
+    pop.appendChild(h);
+  }
+  // 原节点整体搬入浮层：先在原位置插入 wrap，再把原节点移进浮层。
+  // 注意顺序：必须先用原 parent 插入 wrap，否则 el.parentNode 会被改写。
+  const parent = el.parentNode;
+  parent.insertBefore(wrap, el);
+  wrap.appendChild(icon);
+  el.classList.add('guide-body');
+  pop.appendChild(el);          // 原节点整体搬入浮层，innerHTML 与可选中性保留
+  // 浮层挂到 body：绕开面板 overflow 裁剪与层叠上下文，fixed 定位不会被盖住
+  document.body.appendChild(pop);
+  el.dataset.guideDone = '1';
+  wrap._guidePop = pop;
+  pop._guideWrap = wrap;
+  let hideTimer = null;
+  const show = ()=>{ clearTimeout(hideTimer); guidePlace(wrap, pop); wrap.classList.add('active'); };
+  const hide = (delay)=>{
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(()=>{ guideHide(pop); wrap.classList.remove('active'); }, delay||0);
+  };
+  wrap.addEventListener('mouseenter', show);
+  wrap.addEventListener('mouseleave', ()=>hide(120));   // 留 120ms 让鼠标移进浮层
+  pop.addEventListener('mouseenter', ()=>clearTimeout(hideTimer));
+  pop.addEventListener('mouseleave', ()=>hide(120));
+  icon.addEventListener('focus', show);
+  icon.addEventListener('blur', ()=>hide(120));
+  icon.addEventListener('click', e=>{
+    e.stopPropagation();
+    if(pop._open && wrap.classList.contains('active')){ guideHide(pop); wrap.classList.remove('active'); }
+    else show();
+  });
+  icon.addEventListener('keydown', e=>{
+    if(e.key==='Enter' || e.key===' '){ e.preventDefault(); show(); }
+    else if(e.key==='Escape'){ guideHide(pop); wrap.classList.remove('active'); icon.blur(); }
+  });
+}
+function initGuideHints(){
+  GUIDE_SCOPES.forEach(sid=>{
+    const root = document.getElementById(sid);
+    if(!root) return;
+    root.querySelectorAll('.hint').forEach(el=>guideMake(el));
+  });
+}
+// 鼠标移到空白区 / 点到引导之外 / Esc：收起所有浮层
+document.addEventListener('click', e=>{
+  if(!e.target.closest('.guide') && !e.target.closest('.guide-pop')) guideHideAll();
+});
+document.addEventListener('keydown', e=>{ if(e.key==='Escape') guideHideAll(); });
+// 滚动或缩放时位置会失效：直接收起，下次指向重新计算
+window.addEventListener('scroll', guideHideAll, true);
+window.addEventListener('resize', guideHideAll);
+function guideHideAll(){
+  document.querySelectorAll('.guide-pop.show').forEach(p=>guideHide(p));
+  document.querySelectorAll('.guide.active').forEach(g=>g.classList.remove('active'));
+}
+
 initTextPanel();
 clampConcurrency();
 restoreMenuState();             // 同步恢复菜单折叠状态，避免加载瞬间全部展开造成闪烁
+initGuideHints();               // Phase 0：静态说明收进 ? 图标（幂等，面板切换后会再补一次）
 bootstrap();
 
 /* ===================== 阶段 3：AI 大模型接入 ===================== */

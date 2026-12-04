@@ -1294,14 +1294,7 @@
           </div>
           <div id="nf_result" class="hint" style="margin-top:4px"></div>
         </div>
-        <div style="border-top:1px dashed var(--line);margin-top:12px;padding-top:10px">
-          <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:6px">
-            <b>通知历史</b>
-            <button class="btn-ghost btn-sm" onclick="loadNotifyCenter()">刷新</button>
-          </div>
-          <div class="hint" style="margin:0 0 8px">这里汇总浏览器通知与 webhook 推送记录；webhook 发送失败可在此重发。铃铛上的数字是未查看条数。单条 / 批量删除请前往「任务管理 → 通知消息」。<button class="lnk" onclick="switchTool('notify')">前往通知管理</button></div>
-          <div id="ncList" style="max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px 8px"><div class="hint">加载中…</div></div>
-        </div>
+        <div class="hint" style="margin-top:10px">通知记录与 webhook 失败重发已统一放到「任务管理 → 通知消息」，点右上角铃铛也可直达。</div>
       </div>
 
       <button class="btn-gold" style="width:100%;margin-top:12px" onclick="saveConfig()">保存设置</button>
