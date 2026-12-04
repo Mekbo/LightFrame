@@ -102,7 +102,7 @@ try:
         "checksum_asset": {"url": "https://example.invalid/SUMS"},
     }
     orig_download, orig_status = U._download, A.get_status
-    U._download = lambda url, timeout=60.0: (data if url.endswith("p.zip")
+    U._download = lambda url, timeout=60.0, on_progress=None: (data if url.endswith("p.zip")
                                              else sums.encode("utf-8"))
     A.get_status = lambda force=False: dict(remote)
     try:
@@ -114,7 +114,7 @@ try:
         U._download, A.get_status = orig_download, orig_status
 
     print("\n[4] 整包 SHA256 不匹配应拒绝")
-    U._download = lambda url, timeout=60.0: (data if url.endswith("p.zip")
+    U._download = lambda url, timeout=60.0, on_progress=None: (data if url.endswith("p.zip")
                                              else ("0" * 64 + "  " + name + "\n").encode("utf-8"))
     A.get_status = lambda force=False: dict(remote)
     try:
@@ -128,7 +128,7 @@ try:
 
     print("\n[5] 文件 SHA256 不匹配应拒绝")
     tampered = dict(files)
-    U._download = lambda url, timeout=60.0: (data if url.endswith("p.zip")
+    U._download = lambda url, timeout=60.0, on_progress=None: (data if url.endswith("p.zip")
                                              else sums.encode("utf-8"))
     A.get_status = lambda force=False: dict(remote)
     # 直接改内部 manifest：用另一个 zip，manifest 声明错误 hash
@@ -140,7 +140,7 @@ try:
             "files": [{"path": "app/backend/services/t.py", "sha256": "0" * 64}],
         }))
     bad_zip = buf.getvalue()
-    U._download = lambda url, timeout=60.0: (
+    U._download = lambda url, timeout=60.0, on_progress=None: (
         bad_zip if url.endswith("p.zip")
         else ("%s  %s\n" % (sha(bad_zip), name)).encode("utf-8"))
     try:
@@ -197,21 +197,33 @@ try:
         st = U.get_status()
         check("状态含忙闲字段", all(k in st for k in
               ("busy", "active", "waiting", "can_install", "hint", "installed_layout")))
+        check("状态含可重启能力字段", "can_restart" in st)
         check("状态含模式", st["mode"] == "auto")
         check("night 时段字段存在", "in_window" in st)
     finally:
         U.get_mode, U.save_config = old_get_mode, old_save
 
-    print("\n[9] 手动重启在忙时拒绝")
+    print("\n[9] 手动重启：忙时拒绝 / 两种形态均放行 / 无助手时明确提示")
     U.set_idle_probe(lambda: {"active": 2, "waiting": 1})
     U._save_state({"pending_restart": True, "phase": "pending_restart"})
     r = U.request_restart()
     check("忙时拒绝且给出友好提示",
           (not r["ok"]) and "有任务在执行" in (r.get("message") or ""))
     U.set_idle_probe(lambda: {"active": 0, "waiting": 0})
-    r = U.request_restart()
-    check("空闲且非安装形态时给出明确提示",
-          (not r["ok"]) and "源码运行形态" in (r.get("message") or ""))
+    # 绝不能真的触发 _do_restart()：它会延迟启动助手并 os._exit(0) 杀掉测试进程
+    old_do, old_form = U._do_restart, U.restart_form
+    U._do_restart = lambda mark_state=True: {"ok": True, "message": "mock-restart"}
+    try:
+        U.restart_form = lambda: "source"
+        check("源码形态空闲时允许重启", U.request_restart()["ok"] is True)
+        U.restart_form = lambda: "installed"
+        check("安装形态空闲时允许重启", U.request_restart()["ok"] is True)
+        U.restart_form = lambda: "none"
+        r = U.request_restart()
+        check("形态不可重启时给出明确提示",
+              (not r["ok"]) and "手动重启" in (r.get("message") or ""))
+    finally:
+        U.restart_form, U._do_restart = old_form, old_do
 
     print("\n[9b] 重启助手：僵尸进程存活判断 + 完整流程")
     import importlib.util
@@ -235,6 +247,26 @@ try:
     md = json.loads(marker.read_text(encoding="utf-8"))
     check("助手退出码 0", rr.returncode == 0, (rr.stderr or "")[:200])
     check("助手写入完成标记", md.get("ok") is True and bool(md.get("restarted_at")))
+
+    print("\n[9c] 重启助手：--cmd 源码形态 + 参数互斥")
+    marker2 = TMP / "restart_cmd.json"
+    marker2.write_text(json.dumps({"target_version": "9.9.9", "form": "source"}),
+                       encoding="utf-8")
+    cmd = json.dumps([sys.executable, "-c", "pass"])
+    rr2 = subprocess.run(
+        [sys.executable, "backend/services/restart_helper.py",
+         "--pid", str(dead.pid), "--cmd", cmd,
+         "--app", str(TMP), "--marker", str(marker2)],
+        cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", timeout=30)
+    md2 = json.loads(marker2.read_text(encoding="utf-8"))
+    check("助手 --cmd 退出码 0", rr2.returncode == 0, (rr2.stderr or "")[:200])
+    check("助手 --cmd 写入完成标记",
+          md2.get("ok") is True and bool(md2.get("restarted_at")))
+    rr3 = subprocess.run(
+        [sys.executable, "backend/services/restart_helper.py",
+         "--pid", str(dead.pid), "--app", str(TMP), "--marker", str(marker2)],
+        cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", timeout=30)
+    check("助手拒绝 --exe/--cmd 都缺省", rr3.returncode == 5, str(rr3.returncode))
 
     print("\n[10] 补丁包制作脚本产出校验")
     py = sys.executable

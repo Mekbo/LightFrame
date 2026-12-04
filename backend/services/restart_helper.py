@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-"""独立重启助手：等后端服务退出后，用启动器的 --autostart 重新拉起服务。
+"""独立重启助手：等后端服务退出后，按运行形态重新拉起服务。
+
+两种形态由 app_updater._spawn_restart() 选择，二选一传入：
+  installed → --exe <光影工坊.exe>，调用 --autostart（只启动、不杀进程）
+  source    → --cmd '["python","-m","backend.run"]'，按命令直接拉起（cwd=<项目根>）
 
 由 app_updater._spawn_restart() 以 detached 进程启动，父进程（后端）随后
 os._exit(0)。本脚本必须是纯标准库、无 backend 包依赖——它作为独立脚本运行，
@@ -109,10 +113,16 @@ def pid_alive(pid: int) -> bool:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--pid", type=int, required=True)
-    ap.add_argument("--exe", required=True)
+    ap.add_argument("--exe", default="", help="安装形态：光影工坊.exe 路径")
+    ap.add_argument("--cmd", default="",
+                    help="源码形态：JSON 字符串数组，如 [\"python\",\"-m\",\"backend.run\"]")
     ap.add_argument("--app", required=True)
     ap.add_argument("--marker", required=True)
     a = ap.parse_args()
+
+    if bool(a.exe) == bool(a.cmd):
+        log("错误：必须且只能提供 --exe 或 --cmd 之一")
+        return 5
 
     purged = _purge_pyi_env()
     log("助手启动 [%s]，已剔除 %d 个 PyInstaller 私有变量，等待后端 pid=%d 退出"
@@ -128,13 +138,28 @@ def main() -> int:
     # 给端口释放留一点余量
     time.sleep(1.0)
 
-    exe = Path(a.exe)
-    if not exe.exists():
-        log("错误：找不到启动器 %s" % exe)
-        return 3
+    env = _clean_child_env()
+    if a.exe:
+        exe = Path(a.exe)
+        if not exe.exists():
+            log("错误：找不到启动器 %s" % exe)
+            return 3
+        argv = [str(exe), "--autostart"]
+        label = ("已调用 --autostart 拉起服务（安装形态，已剔除 %d 个私有变量，"
+                 "新 exe 环境干净）" % purged)
+    else:
+        try:
+            argv = json.loads(a.cmd)
+        except Exception as e:
+            log("错误：--cmd 不是合法 JSON：%s" % e)
+            return 6
+        if (not isinstance(argv, list) or not argv
+                or not all(isinstance(x, str) and x for x in argv)):
+            log("错误：--cmd 必须是非空字符串数组")
+            return 6
+        label = "已按 --cmd 拉起源码形态服务 %s（已剔除 %d 个私有变量）" % (argv, purged)
     try:
-        env = _clean_child_env()
-        subprocess.Popen([str(exe), "--autostart"],
+        subprocess.Popen(argv,
                          cwd=str(Path(a.app)),
                          env=env,  # 关键：不继承 _PYI_* / _MEIPASS2，否则新 exe 复用旧 _MEI 目录
                          stdin=subprocess.DEVNULL,
@@ -142,8 +167,7 @@ def main() -> int:
                          stderr=subprocess.DEVNULL,
                          creationflags=DETACHED | NEW_GROUP | NO_WINDOW if os.name == "nt" else 0,
                          close_fds=True)
-        log("已调用 --autostart 拉起服务（已剔除 %d 个私有变量，新 exe 环境干净）"
-            % purged)
+        log(label)
     except Exception as e:
         log("错误：拉起服务失败 %s" % e)
         return 4

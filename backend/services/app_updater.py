@@ -32,13 +32,24 @@ from . import app_update as A
 
 # backend/services/app_updater.py -> 上级三级 = app 目录（安装形态下为 <安装目录>/app）
 APP_ROOT = Path(__file__).resolve().parent.parent.parent
-INSTALL_ROOT = APP_ROOT.parent
-RUNTIME_PY = INSTALL_ROOT / "runtime" / "python.exe"
-LAUNCHER_EXE = INSTALL_ROOT / ("光影工坊.exe")
+# 启动器与 runtime 固定位于 APP_ROOT 的父目录（标准安装形态）。
+INSTALL_DIR = APP_ROOT.parent
+RUNTIME_PY = INSTALL_DIR / "runtime" / "python.exe"
+LAUNCHER_EXE = INSTALL_DIR / "光影工坊.exe"
 STATE_PATH = CONFIG_DIR / "update_install.json"
 BACKUP_ROOT = CONFIG_DIR / "update_backup"
 RESTART_MARK = CONFIG_DIR / "update_restart.json"
 HELPER_PY = APP_ROOT / "backend" / "services" / "restart_helper.py"
+# 源码运行形态的启动入口。安装形态下 APP_ROOT 是 <安装目录>/app，
+# 该目录里同样带 backend/run.py，但判定以「启动器 + runtime」优先，不冲突。
+SOURCE_RUN_PY = APP_ROOT / "backend" / "run.py"
+_HAS_LAUNCHER = RUNTIME_PY.exists() and LAUNCHER_EXE.exists() and HELPER_PY.exists()
+# 补丁写入根目录（manifest 条目一律带 app/ 前缀）：
+#   安装形态 → <安装目录>，落盘为 <安装目录>/app/backend/...
+#   源码形态 → 项目根 APP_ROOT，落盘时剥掉 app/ 前缀，写 <项目根>/backend/...
+# 旧版恒用 APP_ROOT.parent，源码运行形态会把补丁写进父目录的 app/ 里，
+# 造成「提示安装成功、但运行中的代码根本没变」，必须按形态区分。
+INSTALL_ROOT = INSTALL_DIR if _HAS_LAUNCHER else APP_ROOT
 
 MODES = {"manual": "手动安装", "auto": "自动安装（空闲时）"}
 WINDOWS = {"any": "全天均可", "night": "仅夜间 22:00–06:00"}
@@ -248,12 +259,46 @@ def get_status() -> dict:
         "patch_name": ver.get("patch_asset", {}).get("name") or "",
         "can_install": can_install,
         "installed_layout": _installed_layout(),
+        # 是否具备自动重启能力（安装版 / 源码形态都算），供「立即重启生效」按钮判断。
+        # 旧字段 installed_layout 只描述形态，不能再拿它当重启门槛。
+        "can_restart": restart_form() != "none",
     }
 
 
 def _installed_layout() -> bool:
-    """是否为标准安装形态（存在 runtime + 启动器）；源码开发态禁用重启。"""
+    """是否为标准安装形态（存在 runtime + 启动器）。
+
+    该字段只描述形态，供前端决定「立即重启」按钮是否可用；
+    自动重启能力请一律用 restart_form() 判断，切勿拿它当门槛。
+    """
     return RUNTIME_PY.exists() and LAUNCHER_EXE.exists() and HELPER_PY.exists()
+
+
+def restart_form() -> str:
+    """返回当前可用的自动重启形态：installed / source / none。
+
+    旧版把 _installed_layout() 当作守护线程重启的硬门槛，源码运行形态
+    （python -m backend.run）或绿色运行包没有启动器 exe 时恒为 False，
+    守护线程会静默跳过重启分支，状态永远停在 pending_restart：界面一直
+    显示「等待队列空闲后自动重启生效」，而队列明明是 0/0。
+
+    实际两种形态都能重启，只是拉起方式不同：
+      installed → runtime/python.exe 启动助手 → 光影工坊.exe --autostart
+      source    → 当前解释器启动助手 → python -m backend.run（cwd=项目根）
+    """
+    if not HELPER_PY.exists():
+        return "none"
+    if RUNTIME_PY.exists() and LAUNCHER_EXE.exists():
+        return "installed"
+    if SOURCE_RUN_PY.exists() and bool(sys.executable):
+        return "source"
+    return "none"
+
+
+def _should_auto_restart(st: dict, stable: bool) -> bool:
+    """守护线程统一判定：待生效补丁 + 队列稳定空闲 + 时段允许 + 形态可重启 + 不在安装中。"""
+    return bool(st.get("pending_restart") and stable and _in_window()
+                and restart_form() != "none" and not _installing)
 
 
 def restart_status() -> dict:
@@ -427,6 +472,19 @@ def _fetch_patch():
 
 # ------------------------------ 安装与回滚 ------------------------------
 
+def _patch_target(rel: str) -> Path:
+    """把补丁条目 rel 映射到实际落盘路径（按运行形态区分）。
+
+    安装形态：INSTALL_ROOT 是 <安装目录>，rel 自带 app/ 前缀，直接拼接。
+    源码形态：INSTALL_ROOT 就是项目根，程序文件在 backend/ static/ 下，
+              必须剥掉 rel 开头的 app/，否则会写到父目录的 app/ 里去。
+    """
+    p = PurePosixPath(rel)
+    if INSTALL_ROOT == APP_ROOT and p.parts and p.parts[0] == "app":
+        p = PurePosixPath(*p.parts[1:])
+    return INSTALL_ROOT / p
+
+
 def _apply_files(files, on_progress=None) -> dict:
     """覆盖前逐文件备份，任一失败则整体回滚。返回备份信息。
 
@@ -440,7 +498,7 @@ def _apply_files(files, on_progress=None) -> dict:
     total = len(files)
     try:
         for idx, (rel, blob) in enumerate(files, 1):
-            target = INSTALL_ROOT / PurePosixPath(rel)
+            target = _patch_target(rel)
             target.parent.mkdir(parents=True, exist_ok=True)
             rec = {"path": rel, "existed": target.exists()}
             if rec["existed"]:
@@ -463,7 +521,7 @@ def _apply_files(files, on_progress=None) -> dict:
 def _restore(items) -> None:
     for rec in reversed(items or []):
         try:
-            target = INSTALL_ROOT / PurePosixPath(rec["path"])
+            target = _patch_target(rec["path"])
             if rec.get("existed") and rec.get("backup"):
                 shutil.copy2(rec["backup"], target)
             elif not rec.get("existed"):
@@ -539,20 +597,33 @@ def install_async(actor: str = "admin") -> dict:
 # ------------------------------ 重启链路 ------------------------------
 
 def _spawn_restart() -> None:
-    """启动 detached 助手，随后由调用方 os._exit(0) 让出进程。"""
+    """启动 detached 助手，随后由调用方 os._exit(0) 让出进程。
+
+    两种形态共用同一个助手与重启标记，只是「拉起什么」不同：
+      installed → runtime/python.exe 跑助手，助手调 光影工坊.exe --autostart
+      source    → 当前解释器跑助手，助手执行 python -m backend.run（cwd=项目根）
+    """
+    form = restart_form()
+    if form == "none":
+        raise RuntimeError("缺少重启助手 restart_helper.py，无法自动重启")
     RESTART_MARK.write_text(json.dumps({
         "target_version": _load_state().get("target_version") or "",
         "requested_at": _now(),
         "pid": os.getpid(),
+        "form": form,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
-    py = str(RUNTIME_PY)
+    if form == "installed":
+        py = str(RUNTIME_PY)
+        launch = ["--exe", str(LAUNCHER_EXE)]
+    else:
+        py = sys.executable
+        launch = ["--cmd", json.dumps([sys.executable, "-m", "backend.run"])]
     flags = 0
     if os.name == "nt":
         flags = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED | NEW_GROUP | NO_WINDOW
     subprocess.Popen(
         [py, str(HELPER_PY), "--pid", str(os.getpid()),
-         "--exe", str(LAUNCHER_EXE), "--app", str(APP_ROOT),
-         "--marker", str(RESTART_MARK)],
+         "--app", str(APP_ROOT), "--marker", str(RESTART_MARK)] + launch,
         cwd=str(APP_ROOT), stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=flags, close_fds=True,
@@ -567,8 +638,9 @@ def request_restart(force: bool = False) -> dict:
     if not force and not is_idle():
         return {"ok": False,
                 "message": "目前有任务在执行，请空闲时间再重启应用；队列清空后会自动重启。"}
-    if not _installed_layout():
-        return {"ok": False, "message": "当前为源码运行形态，请在安装版中使用自动重启"}
+    if restart_form() == "none":
+        return {"ok": False,
+                "message": "当前环境缺少重启助手，无法自动重启，请手动重启服务"}
     return _do_restart()
 
 
@@ -604,6 +676,9 @@ def restart_system(force: bool = False) -> dict:
     与 request_restart() 的区别：不依赖 pending_restart（更新状态），随时可用；
     仍复用同一条 detached 助手 + --autostart 链路，onefile 环境变量清理一致。
     忙时默认拒绝，避免杀掉正在执行的任务或备份线程（is_idle 已计入 backup 探针）。
+    注意：备份恢复后的重启仍只对标准安装形态开放——源码形态的启动方式可能是
+    uvicorn / IDE / 自定义命令，硬用 python -m backend.run 拉起未必与原实例一致，
+    因此这里保守拒绝，请用户自行重启；更新链路的自动重启不受此限制。
     """
     if not _installed_layout():
         return {"ok": False,
@@ -627,9 +702,11 @@ def _daemon() -> None:
             _idle_streak = (_idle_streak + 1) if idle else 0
             stable = _idle_streak >= IDLE_STABLE_ROUNDS
 
-            # 1) 待重启优先：无论手动/自动，队列稳定空闲即完成重启
-            if (st.get("pending_restart") and stable and _in_window()
-                    and _installed_layout() and not _installing):
+            # 1) 待重启优先：无论手动/自动，队列稳定空闲 + 时段允许 + 形态可重启
+            #    即完成重启。旧版把 _installed_layout() 当硬门槛，源码/绿色运行包
+            #    形态恒为 False，守护线程静默跳过，状态永远停在 pending_restart
+            #    （界面显示「等待队列空闲后自动重启生效」，而队列明明是 0/0）。
+            if _should_auto_restart(st, stable):
                 _idle_streak = 0
                 _do_restart()
                 continue

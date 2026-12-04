@@ -2966,7 +2966,7 @@ function renderUpdateInstall(){
     btn.innerHTML=busyPhase?'<span class="up-spin"></span>处理中…':'⬇️ 安装更新';
     btn.title=s.can_install?'':(s.has_update?'该版本未提供增量补丁包':'当前已是最新版本');
   }
-  updShow('upRestartBtn', !!s.pending_restart && !s.busy && s.installed_layout!==false);
+  updShow('upRestartBtn', !!s.pending_restart && !s.busy && s.can_restart!==false);
   updShow('upRollbackBtn', !!s.rollback_available);
 
   const selM=document.getElementById('update_install_mode');
