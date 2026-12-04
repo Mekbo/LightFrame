@@ -2887,6 +2887,9 @@ function fmtBytes(n){
 }
 function renderUpSteps(s){
   const box=document.getElementById('upSteps'); if(!box) return;
+  // 横向站点条：详情不占版面，完整文字放进 title，hover 可见（必须转义，错误文本可能含引号）
+  const escUp=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   const hist=s.phase_history||{}, phase=s.phase||'idle';
   // 安装已启动（phase 离开 idle）才展示步骤条
   if(phase==='idle'){ box.classList.remove('on'); box.innerHTML=''; return; }
@@ -2927,7 +2930,7 @@ function renderUpSteps(s){
       ?('执行中 '+(s.active||0)+' / 排队中 '+(s.waiting||0)):(isDoing?'等待队列空闲':'等待'));
     if(st.key==='restart') detail=finished?'应用已重启':(isDoing?'正在重启应用，页面将在恢复后自动刷新':'等待');
     if(st.key==='done') detail=finished?('当前版本 v'+(s.target_version||'')+'，页面自动刷新中'):'等待';
-    return '<div class="'+cls+'"><span class="up-step-dot">'+mark+'</span><span class="up-step-b">'
+    return '<div class="'+cls+'" title="'+escUp(st.label+(time?' '+time:'')+'：'+detail)+'"><span class="up-step-dot">'+mark+'</span><span class="up-step-b">'
       +'<span class="up-step-t"><span class="up-step-name">'+st.label+'</span>'
       +(time?'<span class="up-step-time">'+time+'</span>':'')+'</span>'
       +'<span class="up-step-d">'+detail+'</span></span></div>';

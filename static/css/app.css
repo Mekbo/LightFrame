@@ -890,29 +890,39 @@
     border-radius:9px;padding:8px 11px;line-height:1.75;margin-top:8px;word-break:break-all}
   .up-ins-acts{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:12px}
   .up-ins-tip{font-size:calc(10px * var(--fs));color:var(--muted);line-height:1.7;margin-top:9px}
-  /* 更新步骤条 / 时间线：每步 等待→进行中→完成/失败，阶段过快跳过也保留已完成 */
-  .up-steps{margin-top:11px;border:1px solid #e6ecf5;border-radius:10px;background:#fff;padding:9px 12px;
-    display:none}
-  .up-steps.on{display:block}
-  .up-step{display:flex;align-items:flex-start;gap:9px;position:relative;padding:5px 0;
-    font-size:calc(11px * var(--fs));color:var(--muted);line-height:1.5}
-  .up-step:not(:last-child)::after{content:"";position:absolute;left:9px;top:26px;bottom:-4px;
-    width:1px;background:#dce4f0}
+  /* 更新步骤条 / 横向站点线：每步 等待→进行中→完成/失败；完成站点绿点、左侧连线随进度变绿 */
+  .up-steps{margin-top:10px;border:1px solid #e6ecf5;border-radius:10px;background:#fff;
+    padding:11px 12px 7px;display:none}
+  .up-steps.on{display:flex;align-items:flex-start;overflow-x:auto}
+  .up-step{flex:1 1 0;min-width:56px;position:relative;display:flex;flex-direction:column;align-items:center;
+    text-align:center;padding:0 2px;font-size:calc(11px * var(--fs));color:var(--muted);line-height:1.35}
+  .up-step:not(:last-child)::after{content:"";position:absolute;left:calc(50% + 11px);
+    right:calc(-50% + 11px);top:9px;height:2px;background:#dce4f0;z-index:0}
+  .up-step.done:not(:last-child)::after{background:#8ed3b1}
+  .up-step.doing:not(:last-child)::after{background:linear-gradient(90deg,#8ed3b1,#dce4f0)}
   .up-step-dot{flex:0 0 auto;width:19px;height:19px;border-radius:50%;border:1.5px solid #d4dce8;
     background:#fff;display:flex;align-items:center;justify-content:center;font-size:calc(10px * var(--fs));
-    color:#aab4c4;font-weight:800;z-index:1}
-  .up-step-b{flex:1;min-width:0}
-  .up-step-t{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .up-step-name{font-weight:700;color:var(--ink)}
-  .up-step-time{font-size:calc(9px * var(--fs));color:#9aa6b8}
-  .up-step-d{font-size:calc(10px * var(--fs));color:var(--muted);margin-top:2px;word-break:break-word}
+    color:#aab4c4;font-weight:800;z-index:1;margin-bottom:4px}
+  .up-step-b{display:block;width:100%;min-width:0}
+  .up-step-t{display:block;min-width:0}
+  .up-step-name{display:block;font-weight:700;color:var(--ink);font-size:calc(10px * var(--fs));
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .up-step-time{display:block;font-size:calc(9px * var(--fs));color:#9aa6b8;line-height:1.2}
+  .up-step-d{display:block;font-size:calc(9px * var(--fs));color:#9aa6b8;margin-top:1px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  @keyframes upStepPulse{0%,100%{box-shadow:0 0 0 3px rgba(201,150,47,.13)}
+    50%{box-shadow:0 0 0 6px rgba(201,150,47,.05)}}
   .up-step.doing .up-step-dot{border-color:#c9962f;background:#fff8e8;color:#a56a12;
-    box-shadow:0 0 0 3px rgba(201,150,47,.13)}
+    animation:upStepPulse 1.2s ease-in-out infinite}
   .up-step.doing .up-step-name{color:#a56a12}
   .up-step.done .up-step-dot{border-color:#3aa675;background:#eaf8f1;color:#2b8a5f}
   .up-step.done .up-step-name{color:#2b8a5f}
   .up-step.fail .up-step-dot{border-color:#d9605a;background:#fff1f0;color:#c0392b}
   .up-step.fail .up-step-name{color:#c0392b}
+  @media (max-width:600px){
+    .up-steps{padding:9px 8px 6px}
+    .up-step-d{display:none}
+  }
   .up-log{margin-top:12px;border:1px solid var(--line);border-radius:12px;background:#fff;padding:14px 16px}
   .up-log-h{display:flex;align-items:center;gap:8px;font-size:calc(13px * var(--fs));font-weight:800;color:var(--blue);margin-bottom:10px}
   .up-log-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
