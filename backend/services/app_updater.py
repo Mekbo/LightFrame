@@ -81,9 +81,17 @@ def _default_state() -> dict:
     return {
         "phase": "idle",
         "phase_label": PHASE_LABELS["idle"],
+        "phase_at": "",            # 当前阶段进入时间；前端步骤条时间戳来源
+        "phase_history": {},       # 阶段 -> 首次进入时间；快速跳过的阶段据此保留「已完成」
         "target_version": "",
         "base_version": "",
         "files_count": 0,
+        "files_total": 0,          # 覆盖文件进度分母
+        "files_done": 0,           # 覆盖文件进度分子
+        "bytes_total": 0,          # 补丁下载体积（Content-Length，取不到为 0）
+        "bytes_downloaded": 0,     # 已下载字节
+        "download_attempts": [],   # 下载尝试明细：[{name,ok,bytes,ms,error}]
+        "source": "",              # 本次实际使用的源名（单源阶段固定 github，预留多源）
         "message": "",
         "error": "",
         "pending_restart": False,
@@ -110,8 +118,18 @@ def _load_state() -> dict:
 def _save_state(patch: dict) -> dict:
     with _lock:
         st = _load_state()
+        old_phase = st.get("phase", "idle")
         st.update(patch or {})
-        st["phase_label"] = PHASE_LABELS.get(st.get("phase", "idle"), "")
+        new_phase = st.get("phase", "idle")
+        # 阶段切换时统一记时间 + 累积阶段历史。前端据此渲染步骤条：
+        # 即便某阶段 0.3 秒就跳过，历史里仍有它的时间戳，不会被轮询漏掉。
+        if "phase" in (patch or {}) and new_phase != old_phase:
+            ts = _now()
+            st["phase_at"] = ts
+            hist = st.get("phase_history") or {}
+            hist[new_phase] = ts
+            st["phase_history"] = hist
+        st["phase_label"] = PHASE_LABELS.get(new_phase, "")
         try:
             CONFIG_DIR.mkdir(parents=True, exist_ok=True)
             STATE_PATH.write_text(json.dumps(st, ensure_ascii=False, indent=2),
@@ -201,6 +219,14 @@ def get_status() -> dict:
     return {
         "phase": st.get("phase"),
         "phase_label": st.get("phase_label"),
+        "phase_at": st.get("phase_at") or "",
+        "phase_history": st.get("phase_history") or {},
+        "bytes_total": int(st.get("bytes_total") or 0),
+        "bytes_downloaded": int(st.get("bytes_downloaded") or 0),
+        "files_total": int(st.get("files_total") or 0),
+        "files_done": int(st.get("files_done") or 0),
+        "download_attempts": st.get("download_attempts") or [],
+        "source": st.get("source") or "",
         "message": msg,
         "hint": hint,
         "error": st.get("error") or "",
@@ -228,6 +254,26 @@ def get_status() -> dict:
 def _installed_layout() -> bool:
     """是否为标准安装形态（存在 runtime + 启动器）；源码开发态禁用重启。"""
     return RUNTIME_PY.exists() and LAUNCHER_EXE.exists() and HELPER_PY.exists()
+
+
+def restart_status() -> dict:
+    """只读：返回最近一次重启助手的恢复标记，供前端区分「更新重启」与「普通断连」。
+
+    restart_helper.py 在拉起新进程后写入 restarted_at/ok；普通重启（备份恢复等）
+    不经过更新链路，标记里的 target_version 为空，前端据此不误报更新成功。
+    """
+    data = {}
+    try:
+        if RESTART_MARK.exists():
+            data = json.loads(RESTART_MARK.read_text(encoding="utf-8")) or {}
+    except Exception:
+        data = {}
+    return {
+        "ok": bool(data.get("ok")),
+        "restarted_at": str(data.get("restarted_at") or ""),
+        "target_version": str(data.get("target_version") or ""),
+        "requested_at": str(data.get("requested_at") or ""),
+    }
 
 
 # ------------------------------ 补丁安全校验 ------------------------------
@@ -270,8 +316,18 @@ def _parse_sums(text: str, zip_name: str) -> str:
     raise PatchError("SHA256SUMS.txt 中没有补丁包的校验值")
 
 
-def _download(url: str, timeout: float = 60.0) -> bytes:
-    return A._request_bytes(url, timeout=timeout, max_bytes=MAX_PATCH_BYTES)
+def _source_of(url: str) -> str:
+    u = str(url or "").lower()
+    if "gitee.com" in u:
+        return "Gitee"
+    if "githubusercontent" in u or "github.com" in u:
+        return "GitHub"
+    return "发布源"
+
+
+def _download(url: str, timeout: float = 60.0, on_progress=None) -> bytes:
+    return A._request_bytes(url, timeout=timeout, max_bytes=MAX_PATCH_BYTES,
+                            on_progress=on_progress)
 
 
 def _fetch_patch():
@@ -283,9 +339,31 @@ def _fetch_patch():
     url, name = asset.get("url") or "", asset.get("name") or ""
     if not url or not name:
         raise PatchError("该版本未提供增量补丁包（LightFrame_Patch_*.zip），请按发布说明手动升级")
+    # 阶段进度：下载字节数节流写盘（60 KB/次），供前端步骤条实时显示。
+    # download_attempts 结构与多源规划一致（单源阶段固定一条），日后加源无需改前端。
+    _attempt = {"name": _source_of(url), "ok": False, "bytes": 0, "ms": 0, "error": ""}
+    _t0 = time.time()
+    _last_bytes = [0]
+    _total = [0]
+    def _on_progress(done: int, total: int):
+        _total[0] = int(total or 0)
+        if done - _last_bytes[0] >= 60 * 1024 or done == _total[0] and _total[0]:
+            _last_bytes[0] = done
+            _save_state({"bytes_downloaded": done, "bytes_total": _total[0]})
     _save_state({"phase": "downloading", "target_version": ver.get("latest_version"),
-                 "error": "", "message": "正在下载 " + name})
-    data = _download(url)
+                 "error": "", "message": "正在从 %s 下载 %s" % (_attempt["name"], name),
+                 "source": _attempt["name"], "bytes_total": 0, "bytes_downloaded": 0,
+                 "download_attempts": []})
+    try:
+        data = _download(url, on_progress=_on_progress)
+    except Exception as e:
+        _attempt["ms"] = int((time.time() - _t0) * 1000)
+        _attempt["error"] = str(e)[:200]
+        _save_state({"download_attempts": [_attempt]})
+        raise
+    _attempt.update({"ok": True, "bytes": len(data), "ms": int((time.time() - _t0) * 1000)})
+    _save_state({"bytes_downloaded": len(data), "bytes_total": _total[0] or len(data),
+                 "download_attempts": [_attempt]})
 
     sums_text = ""
     sums_asset = ver.get("checksum_asset") or {}
@@ -326,6 +404,8 @@ def _fetch_patch():
 
     if not files:
         raise PatchError("补丁包没有需要安装的文件")
+    _save_state({"files_total": len(files), "files_done": 0,
+                 "message": "正在校验 %d 个文件" % len(files)})
     version = str(manifest.get("version") or "").lstrip("v")
     if version and version != str(ver.get("latest_version") or "").lstrip("v"):
         raise PatchError("补丁版本与 Release 版本不一致，已停止安装")
@@ -347,15 +427,19 @@ def _fetch_patch():
 
 # ------------------------------ 安装与回滚 ------------------------------
 
-def _apply_files(files) -> dict:
-    """覆盖前逐文件备份，任一失败则整体回滚。返回备份信息。"""
+def _apply_files(files, on_progress=None) -> dict:
+    """覆盖前逐文件备份，任一失败则整体回滚。返回备份信息。
+
+    on_progress(done, total) 可选：逐文件写盘后上报，供步骤条显示「12 / 25 个文件」。
+    """
     version = _load_state().get("target_version") or "unknown"
     backup = BACKUP_ROOT / version
     backup.mkdir(parents=True, exist_ok=True)
     manifest_items = []
     applied = []
+    total = len(files)
     try:
-        for rel, blob in files:
+        for idx, (rel, blob) in enumerate(files, 1):
             target = INSTALL_ROOT / PurePosixPath(rel)
             target.parent.mkdir(parents=True, exist_ok=True)
             rec = {"path": rel, "existed": target.exists()}
@@ -366,6 +450,8 @@ def _apply_files(files) -> dict:
             target.write_bytes(blob)
             applied.append(rec)
             manifest_items.append(rec)
+            if on_progress:
+                on_progress(idx, total)
         (backup / "backup_manifest.json").write_text(
             json.dumps(manifest_items, ensure_ascii=False, indent=2), encoding="utf-8")
         return {"backup_dir": str(backup), "items": manifest_items}
@@ -410,14 +496,22 @@ def install_async(actor: str = "admin") -> dict:
         if st.get("phase") in ("downloading", "verifying", "applying", "restarting"):
             return {"ok": False, "message": "已有安装任务在进行中"}
         _installing = True
+        # 竞态修复：线程启动前同步落盘 downloading。前端 POST 后立刻读到 busy 态，
+        # 不会再因为读到旧 idle 而误停轮询（旧版会导致全程无进度、每步要手动刷新）。
+        _save_state({"phase": "downloading", "error": "", "message": "正在准备补丁包…",
+                     "phase_history": {}, "bytes_downloaded": 0, "bytes_total": 0,
+                     "files_done": 0, "files_total": 0, "download_attempts": []})
 
     def _run():
         global _installing
         try:
             name, manifest, files = _fetch_patch()
-            _save_state({"phase": "applying", "message": "正在覆盖 %d 个程序文件" % len(files)})
+            _save_state({"phase": "applying", "message": "正在覆盖 %d 个程序文件" % len(files),
+                         "files_done": 0, "files_total": len(files)})
             base_ver = A.APP_VERSION
-            bk = _apply_files(files)
+            bk = _apply_files(files, on_progress=lambda done, total: _save_state(
+                {"files_done": done, "files_total": total,
+                 "message": "正在覆盖程序文件 %d / %d" % (done, total)}))
             _save_state({
                 "phase": "pending_restart",
                 "pending_restart": True,

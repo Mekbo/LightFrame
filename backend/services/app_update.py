@@ -31,7 +31,7 @@ from datetime import datetime, timedelta
 from ..core.config import CONFIG_DIR, load_config, save_config
 
 APP_NAME = "光影工坊"
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.2.0"
 RELEASE_DATE = "2026-12-04"
 REPO_URL = "https://github.com/Mekbo/LightFrame.git"
 REPO_WEB = "https://github.com/Mekbo/LightFrame"
@@ -52,10 +52,21 @@ _NET_BACKOFF = 0.6       # 重试间隔基数（秒），逐次递增
 _lock = threading.Lock()
 _LAST_SSL_MODE = "default"   # 最近一次成功的证书策略，供状态接口展示诊断
 # 构建标记：一旦错误信息里出现它，即证明本版本代码已被加载（用于排查"替换后未重启"）
-BUILD_TAG = "v1.1.1-guide-20261204"
+BUILD_TAG = "v1.2.0-update-ux-20261204"
 
 # 本地功能更新日志（随版本发布维护；远端 Release 说明另行展示）
 CHANGELOG = [
+    {
+        "version": "1.2.0",
+        "date": "2026-12-04",
+        "title": "此次功能更新：更新步骤条 / 安装进度与重启恢复",
+        "items": [
+            "安装进度可视化：系统更新页新增七个步骤的时间线（检查版本、下载补丁、校验补丁、覆盖文件、等待重启、重启生效、完成），每步显示状态与时间戳；阶段一闪而过也会保留已完成记录，下载实时显示字节进度与来源，覆盖文件显示已处理数量",
+            "更新检查竞态修复：点「立即检查更新」后改为串行刷新版本与安装状态，发现新版本当下即可看到「安装更新」按钮，无需再刷新浏览器；点击安装后无条件启动轮询，下载与覆盖阶段每秒刷新一次，全程可见进度",
+            "重启恢复更可靠：新增只读重启状态接口，只有确认本次断连由更新重启引起且版本已生效才自动刷新页面，普通网络波动不再误报更新成功；自动重启路径也能被轮询发现并恢复",
+            "排障信息增强：安装状态记录阶段历史、下载尝试明细与文件进度，便于定位跨境链路抖动或慢速下载导致的更新停滞",
+        ],
+    },
     {
         "version": "1.1.1",
         "date": "2026-12-04",
@@ -362,14 +373,38 @@ def _request(url: str, timeout: float = _TIMEOUT) -> str:
 
 
 def _request_bytes(url: str, timeout: float = 60.0,
-                   max_bytes: int = 32 * 1024 * 1024) -> bytes:
-    """下载二进制（增量补丁包）；复用同一套证书分级策略，限制体积防内存打满。"""
+                   max_bytes: int = 32 * 1024 * 1024,
+                   on_progress=None) -> bytes:
+    """下载二进制（增量补丁包）；复用同一套证书分级策略，限制体积防内存打满。
+
+    on_progress(downloaded, total) 可选：按块读取时上报已下载字节数，供前端步骤条
+    显示实时进度。默认 None 时行为与旧版完全一致（一次性读入）。total 取
+    Content-Length，取不到时为 0（前端据此显示「已下载 N KB」而不显示百分比）。
+    """
     req = _make_request(url, "application/octet-stream")
     with _urlopen_with_cert_fallback(req, timeout) as (r, _mode):
         declared = r.headers.get("Content-Length")
-        if declared and int(declared) > max_bytes:
+        try:
+            total = int(declared) if declared else 0
+        except (TypeError, ValueError):
+            total = 0
+        if total > max_bytes:
             raise RuntimeError("附件体积超过上限（%s 字节）" % declared)
-        data = r.read(max_bytes + 1)
+        if on_progress is None:
+            data = r.read(max_bytes + 1)
+        else:
+            chunks = []
+            got = 0
+            while True:
+                chunk = r.read(min(64 * 1024, max_bytes + 1 - got))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                got += len(chunk)
+                if got > max_bytes:
+                    raise RuntimeError("附件体积超过上限（%d 字节）" % max_bytes)
+                on_progress(got, total)
+            data = b"".join(chunks)
     if len(data) > max_bytes:
         raise RuntimeError("附件体积超过上限（%d 字节）" % max_bytes)
     return data

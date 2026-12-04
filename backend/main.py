@@ -541,6 +541,16 @@ def update_install_status(request: Request):
     return d
 
 
+@app.get("/api/system/restart-status")
+def update_restart_status():
+    """只读：最近一次重启助手的恢复标记（restarted_at / ok / target_version）。
+
+    前端据此确认「这次断连确实是更新引起的重启」，避免把普通网络波动误判为更新成功。
+    只返回白名单字段，不暴露 pid / marker 路径。
+    """
+    return updater_svc.restart_status()
+
+
 @app.post("/api/admin/update-install-mode")
 def update_install_mode(payload: dict = Body(default={})):
     """设置补丁安装方式（manual / auto）与自动重启时段（any / night）。"""

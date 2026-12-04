@@ -2836,12 +2836,17 @@ async function loadUpdateStatus(force){
     if(btn){ btn.disabled=false; btn.innerHTML='🔄 立即检查更新'; }
   }
 }
-function checkUpdateNow(){ loadUpdateStatus(true); loadUpdateInstallStatus(); }
+async function checkUpdateNow(){
+  // 竞态修复：必须串行。旧版两个请求并行，安装状态读的是 force=0 的旧缓存，
+  // 于是「发现新版本」toast 出来了、安装按钮却还是 disabled，要刷新页面才同步。
+  await loadUpdateStatus(true);      // 先联网检查并写入 update_status.json
+  await loadUpdateInstallStatus();   // 再读安装状态，此时 can_install 与最新版本一致
+}
 
 /* ---------- 增量补丁包：安装 / 重启 / 模式 ----------
    安装只覆盖程序文件（不停服）；重启由后端空闲守护统一调度。
    重启期间服务会短暂中断，前端轮询直到恢复并显示结果。 */
-let updInstallCache=null, updPolling=false, updRestartWatch=false, updRestartTries=0;
+let updInstallCache=null, updPolling=false, updRestartWatch=false, updRestartTries=0, updDoneSeen=false;
 
 function updSetText(id, txt){ const el=document.getElementById(id); if(el) el.textContent=txt; }
 function updShow(id, on){ const el=document.getElementById(id); if(el) el.style.display=on?'':'none'; }
@@ -2859,6 +2864,77 @@ async function loadUpdateInstallStatus(){
   }
 }
 
+const UP_STEPS=[
+  {key:'check',    label:'检查版本',   phases:[]},
+  {key:'download', label:'下载补丁',   phases:['downloading']},
+  {key:'verify',   label:'校验补丁',   phases:['verifying']},
+  {key:'apply',    label:'覆盖文件',   phases:['applying']},
+  {key:'wait',     label:'等待重启',   phases:['pending_restart']},
+  {key:'restart',  label:'重启生效',   phases:['restarting']},
+  {key:'done',     label:'完成',       phases:['done']},
+];
+function fmtUpClock(iso){
+  if(!iso) return '';
+  const d=new Date(iso); if(isNaN(d.getTime())) return '';
+  const p=n=>String(n).padStart(2,'0');
+  return p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
+}
+function fmtBytes(n){
+  n=Number(n)||0;
+  if(n<1024) return n+' B';
+  if(n<1024*1024) return (n/1024).toFixed(0)+' KB';
+  return (n/1024/1024).toFixed(1)+' MB';
+}
+function renderUpSteps(s){
+  const box=document.getElementById('upSteps'); if(!box) return;
+  const hist=s.phase_history||{}, phase=s.phase||'idle';
+  // 安装已启动（phase 离开 idle）才展示步骤条
+  if(phase==='idle'){ box.classList.remove('on'); box.innerHTML=''; return; }
+  box.classList.add('on');
+  const phaseIdx={}; UP_STEPS.forEach((st,i)=>st.phases.forEach(p=>{phaseIdx[p]=i;}));
+  // 进行中步：phase 命中的 step；失败时没有 step 叫 failed，
+  // 取阶段历史里「最后到达的有效步」作为失败步。
+  let curIdx=-1;
+  UP_STEPS.forEach((st,i)=>{ if(st.phases.includes(phase)) curIdx=i; });
+  if(phase==='failed'){
+    UP_STEPS.forEach((st,i)=>{ if(st.phases.some(p=>hist[p])) curIdx=i; });
+  }
+  const allDone = phase==='done';
+  const attempts=s.download_attempts||[];
+  const html=UP_STEPS.map((st,i)=>{
+    let cls='up-step', mark='○', detail='', time='';
+    const finished = allDone || (i===0) || (curIdx>=0 && i<curIdx);
+    const isFail = !allDone && phase==='failed' && i===curIdx;
+    const isDoing = !allDone && !isFail && i===curIdx;
+    if(isFail){ cls+=' fail'; mark='✕'; }
+    else if(finished){ cls+=' done'; mark='✓'; }
+    else if(isDoing){ cls+=' doing'; mark='●'; }
+    const hitPhase=st.phases.find(p=>hist[p]);
+    if(hitPhase) time=fmtUpClock(hist[hitPhase]);
+    if(st.key==='check') detail=finished?('v'+(s.target_version||s.latest_version||'')):'等待';
+    if(st.key==='download'){
+      if(attempts.length){
+        const a=attempts[0];
+        detail=a.ok ? (fmtBytes(s.bytes_downloaded)+' / '+fmtBytes(s.bytes_total||s.bytes_downloaded)
+                        +' · 来自 '+(a.name||s.source||'发布源'))
+                    : ('下载失败：'+(a.error||'未知错误'));
+      } else if(isDoing) detail='正在连接发布源…';
+      else detail=finished?'已完成':'等待';
+    }
+    if(st.key==='verify') detail=finished?('校验通过 '+(s.files_total||0)+' 个文件'):(isDoing?'正在逐文件校验…':'等待');
+    if(st.key==='apply') detail=(s.files_total)?('已覆盖 '+(s.files_done||0)+' / '+s.files_total+' 个文件'):(isDoing?'正在覆盖…':'等待');
+    if(st.key==='wait') detail=finished?'已完成':((s.active||0)>0||(s.waiting||0)>0
+      ?('执行中 '+(s.active||0)+' / 排队中 '+(s.waiting||0)):(isDoing?'等待队列空闲':'等待'));
+    if(st.key==='restart') detail=finished?'应用已重启':(isDoing?'正在重启应用，页面将在恢复后自动刷新':'等待');
+    if(st.key==='done') detail=finished?('当前版本 v'+(s.target_version||'')+'，页面自动刷新中'):'等待';
+    return '<div class="'+cls+'"><span class="up-step-dot">'+mark+'</span><span class="up-step-b">'
+      +'<span class="up-step-t"><span class="up-step-name">'+st.label+'</span>'
+      +(time?'<span class="up-step-time">'+time+'</span>':'')+'</span>'
+      +'<span class="up-step-d">'+detail+'</span></span></div>';
+  }).join('');
+  box.innerHTML=html;
+}
+
 function renderUpdateInstall(){
   const s=updInstallCache; if(!s) return;
   const box=document.getElementById('upInstallBox');
@@ -2873,6 +2949,12 @@ function renderUpdateInstall(){
   if(s.hint) updSetText('upInsHint', '⏳ ' + s.hint);
   updShow('upInsErr', !!s.error);
   if(s.error) updSetText('upInsErr', '⚠️ ' + s.error);
+
+  renderUpSteps(s);
+  // 重启成功后在线刷新版本状态：旧版 phase→done 只停轮询，缓存里的版本号永远是旧的，
+  // 用户必须手动刷新浏览器才看到最新版信息。（真正的页面 reload 由 watchRestartRecovery 完成）
+  if(s.phase==='done' && !updDoneSeen){ updDoneSeen=true; loadUpdateStatus(true); }
+  if(s.phase!=='done' && s.phase!=='failed') updDoneSeen=false;
 
   const busyPhase=['downloading','verifying','applying','restarting'].includes(s.phase);
   const btn=document.getElementById('upInstallBtn');
@@ -2900,9 +2982,17 @@ function startUpdateInstallPolling(){
   const tick=async()=>{
     if(!updPolling) return;
     await loadUpdateInstallStatus();
-    if(updPolling) setTimeout(tick, 4000);
+    if(!updPolling) return;
+    const s=updInstallCache||{};
+    // 自动重启路径：守护线程空闲自动重启时用户没点过按钮，靠轮询发现 restarting
+    // 阶段后挂上统一 watcher，恢复后才能自动刷新页面（旧版只有手动点重启才 watch）。
+    if(s.phase==='restarting') watchRestartRecovery();
+    // busy 阶段 1 秒一刷（补丁下载→覆盖通常几秒完成，4 秒会整段跳过）；
+    // 待重启 / 空闲 4 秒一刷，避免无谓请求。
+    const busy=['downloading','verifying','applying','restarting'].includes(s.phase);
+    setTimeout(tick, busy?1000:4000);
   };
-  setTimeout(tick, 4000);
+  setTimeout(tick, 1000);
 }
 function stopUpdateInstallPolling(){ updPolling=false; }
 
@@ -2912,7 +3002,12 @@ async function doInstallUpdate(){
     const r=await fetch('/api/admin/update-install',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     const j=await r.json();
     toast(j.message||(j.ok?'已开始安装':'无法开始安装'), j.ok?'ok':'warning');
-    await loadUpdateInstallStatus();
+    // 竞态修复：收到 ok 后无条件先读一次状态、再启动轮询，不依赖首次读到的 phase。
+    // 旧版首次读到 idle 就 stop 轮询，导致下载→校验→覆盖全程无进度。
+    if(r.ok && j.ok){
+      await loadUpdateInstallStatus();
+      startUpdateInstallPolling();
+    }
   }catch(e){ toast('请求失败，请稍后重试','warning'); }
 }
 
@@ -2929,17 +3024,33 @@ async function doRestartUpdate(){
 function watchRestartRecovery(doneMsg){
   if(updRestartWatch) return;
   updRestartWatch=true; updRestartTries=0;
+  const startedAt=Date.now();
   const tick=async()=>{
     updRestartTries++;
     try{
+      // 先读重启标记：只有 restarted_at 落在本次 watch 启动之后，才确认这次断连
+      // 是「更新引起的重启」，避免把普通网络抖动误判成更新成功。
+      const rs=await fetch('/api/system/restart-status',{cache:'no-store'});
+      if(rs.ok){
+        const m=await rs.json();
+        const mt=m.restarted_at ? Date.parse(String(m.restarted_at).replace(' ','T')) : 0;
+        if(m.ok && mt && mt>=startedAt-8000){
+          updRestartWatch=false;
+          toast(doneMsg||('应用已重启，当前版本 v'+(m.target_version||'')+'，更新已生效'),'ok');
+          location.reload();   // 自动刷新：代码已更新，旧页面缓存的静态资源必须重新加载
+          return;
+        }
+      }
+      // 兜底：标记接口尚未恢复时，用版本状态判断（当前=最新即重启后已生效）
       const r=await fetch('/api/system/update-status',{cache:'no-store'});
       if(r.ok){
         const v=await r.json();
-        updRestartWatch=false;
-        toast(doneMsg||('应用已重启，当前版本 v'+v.current_version+'，更新已生效'),'ok');
-        await loadUpdateStatus(true);
-        await loadUpdateInstallStatus();
-        return;
+        if(updRestartTries>=3 && v.current_version && v.current_version===v.latest_version){
+          updRestartWatch=false;
+          toast(doneMsg||('应用已重启，当前版本 v'+v.current_version+'，更新已生效'),'ok');
+          location.reload();
+          return;
+        }
       }
     }catch(e){ /* 服务重启中，继续等 */ }
     if(updRestartTries>40){ updRestartWatch=false; toast('等待超时，请刷新页面确认更新结果','warning'); return; }
