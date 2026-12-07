@@ -1177,6 +1177,22 @@ def apply(data: bytes, op: str = "", owner_map: dict | None = None,
                    75 + int(22 * (i + 1) / total))
     report(op, "恢复完成，请重启服务", 99)
     effective = {k: v for k, v in (owner_map or {}).items() if k and v and k != v}
+    # 跨机 / owner 迁移后，包内 space_usage.json 是旧机快照，目录内容已可能变化。
+    # 只清内存指纹与置脏、不写盘，保持同机恢复的字节级还原契约；
+    # 首次查询或每日兜底会按当前目录重算。
+    try:
+        from . import space as space_svc
+        cross_machine = (str(old_base or "").replace("\\", "/").rstrip("/").lower()
+                         != str(BASE_DIR.resolve()).replace("\\", "/").rstrip("/").lower())
+        if cross_machine or effective:
+            uids = set(effective.values())
+            for p in space_svc.SPACE_ROOT.iterdir():
+                if p.is_dir():
+                    uids.add(p.name)
+            for uid in uids:
+                space_svc.invalidate_usage_cache(uid)
+    except Exception:
+        pass
     return {"written": written, "remapped": remapped, "rollback": rollback,
             "owner_mapped": len(effective), "collisions": collisions,
             "need_restart": True,

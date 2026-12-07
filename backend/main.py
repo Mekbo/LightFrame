@@ -186,6 +186,7 @@ def _cleanup_maintenance_task_records(tids):
 updater_svc.set_idle_probe(_idle_snapshot)
 maintenance_svc.set_task_cleanup(_cleanup_maintenance_task_records)
 maintenance_svc.set_task_source(lambda: list(mgr.tasks.values()))
+maintenance_svc.set_space_recalc(lambda: space_svc.recalc_all())
 updater_svc.start_daemon()
 maintenance_svc.start_daemon()
 

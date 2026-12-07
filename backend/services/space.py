@@ -23,6 +23,7 @@ import re
 import json
 import mimetypes
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -148,13 +149,20 @@ def ensure_space(uid: str) -> dict:
 
 
 # ------------------------------ 配额与用量 ------------------------------
-# 用量增量缓存：{uid: {"bytes": int, "dirty": bool}}
-# - 上传成功 add_usage(+n)、删除 sub_usage(-n)、改名/移动不变；
+# 用量缓存：{uid: {"bytes": int, "dirty": bool, "sig": str}}
+# - 上传成功 add_usage(+n)、删除 add_usage(-n)、改名/移动不变；
 # - 任务产出 / 产物删除等后端直接写盘的场景 mark_dirty，下次查询重扫一次自愈；
-# - 全部在锁内操作，缓存落盘，服务重启后仍有值（脏标记触发首查重扫兜底）。
+# - 外部直接拷文件绕过应用：用「目录指纹快检」发现变化后再全量重扫，
+#   目录未变时只做 O(目录数) 次 stat，不再每次查询都 os.walk 全部文件；
+# - 指纹结果进程内缓存 SIGNATURE_TTL 秒，避免连续刷新重复 stat；
+# - 全量扫描在锁外执行，_usage_gen 防止扫描期间的增量被旧快照覆盖。
 
 _usage_lock = threading.Lock()
+_sig_lock = threading.Lock()
 _usage_cache: Optional[dict] = None
+_sig_cache: dict[str, tuple[float, str]] = {}   # uid -> (monotonic, signature)
+_usage_gen = 0
+SIGNATURE_TTL = 3.0
 
 
 def _load_usage() -> dict:
@@ -178,6 +186,37 @@ def _save_usage() -> None:
         pass
 
 
+def _dir_signature(uid: str, force: bool = False) -> str:
+    """轻量目录指纹：只 stat 目录本身，不对每个文件 stat。
+
+    可发现新增 / 删除 / 移入移出 / 目录改名等外部写入；同名文件被改写且
+    大小不变时无法感知，由每日后台兜底覆盖。结果缓存 SIGNATURE_TTL 秒。
+    """
+    uid = sanitize_uid(uid)
+    now = time.monotonic()
+    with _sig_lock:
+        hit = _sig_cache.get(uid)
+        if not force and hit and (now - hit[0]) < SIGNATURE_TTL:
+            return hit[1]
+    ud = user_dir(uid)
+    parts = []
+    if ud.exists():
+        for root, _dirs, files in os.walk(str(ud)):
+            try:
+                mtime = os.stat(root).st_mtime_ns
+            except Exception:
+                continue
+            try:
+                rel = Path(root).relative_to(ud).as_posix()
+            except Exception:
+                rel = str(root)
+            parts.append((rel, mtime, len(files)))
+    sig = json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
+    with _sig_lock:
+        _sig_cache[uid] = (time.monotonic(), sig)
+    return sig
+
+
 def _scan_usage(uid: str) -> int:
     ud = user_dir(uid)
     total = 0
@@ -192,20 +231,39 @@ def _scan_usage(uid: str) -> int:
     return total
 
 
+def _refresh_usage(uid: str) -> int:
+    """全量重扫并写回；扫描在锁外，靠 _usage_gen 防止覆盖并发增量。"""
+    global _usage_gen
+    with _usage_lock:
+        gen0 = _usage_gen
+    b = _scan_usage(uid)
+    sig = _dir_signature(uid, force=True)
+    with _usage_lock:
+        cache = _load_usage()
+        e = cache.get(uid) or {}
+        if _usage_gen == gen0:
+            e["bytes"] = b
+            e["dirty"] = False
+        else:
+            e["dirty"] = True       # 扫描期间有增量写入，保留缓存值并下次重扫
+        e["sig"] = sig
+        cache[uid] = e
+        _save_usage()
+        return int(e.get("bytes") or b)
+
+
 def used_bytes(uid: str) -> int:
     uid = sanitize_uid(uid)
     with _usage_lock:
-        cache = _load_usage()
-        entry = cache.get(uid)
-        if entry and not entry.get("dirty") and isinstance(entry.get("bytes"), int):
-            return entry["bytes"]
-        b = _scan_usage(uid)
-        cache[uid] = {"bytes": b, "dirty": False}
-        _save_usage()
-        return b
+        entry = dict(_load_usage().get(uid) or {})
+    if entry and not entry.get("dirty") and isinstance(entry.get("bytes"), int):
+        if _dir_signature(uid) == entry.get("sig"):
+            return int(entry["bytes"])
+    return _refresh_usage(uid)
 
 
 def add_usage(uid: str, delta: int) -> None:
+    global _usage_gen
     if not delta:
         return
     uid = sanitize_uid(uid)
@@ -213,14 +271,17 @@ def add_usage(uid: str, delta: int) -> None:
         cache = _load_usage()
         e = cache.get(uid) or {}
         if e.get("dirty"):
+            _usage_gen += 1
             return          # 反正要重扫，无需增量
         e["bytes"] = max(0, int(e.get("bytes") or 0) + int(delta))
         cache[uid] = e
+        _usage_gen += 1
         _save_usage()
 
 
 def mark_dirty(uid: str) -> None:
     """标记用户用量待重扫（任务产出等后端直接写盘后调用）。"""
+    global _usage_gen
     if not uid:
         return
     uid = sanitize_uid(uid)
@@ -229,7 +290,45 @@ def mark_dirty(uid: str) -> None:
         e = cache.get(uid) or {}
         e["dirty"] = True
         cache[uid] = e
+        _usage_gen += 1
         _save_usage()
+
+
+def invalidate_usage_cache(uid: str) -> None:
+    """仅清内存指纹 / 置脏，不写盘（备份恢复后调用，保持文件字节不变）。"""
+    uid = sanitize_uid(uid)
+    with _usage_lock:
+        e = _load_usage().get(uid)
+        if isinstance(e, dict):
+            e.pop("sig", None)
+            e["dirty"] = True
+    with _sig_lock:
+        _sig_cache.pop(uid, None)
+
+
+def recalc_all() -> int:
+    """后台兜底：重算所有脏或指纹不一致的用户用量，返回重算人数。"""
+    with _usage_lock:
+        uids = list(_load_usage().keys())
+    try:
+        for p in SPACE_ROOT.iterdir():
+            if p.is_dir():
+                u = sanitize_uid(p.name)
+                if u not in uids:
+                    uids.append(u)
+    except Exception:
+        pass
+    n = 0
+    for uid in uids:
+        uid = sanitize_uid(uid)
+        with _usage_lock:
+            e = dict(_load_usage().get(uid) or {})
+        if (not e.get("dirty")) and isinstance(e.get("bytes"), int) \
+                and _dir_signature(uid) == e.get("sig"):
+            continue
+        _refresh_usage(uid)
+        n += 1
+    return n
 
 
 def quota_bytes(uid: str) -> int:

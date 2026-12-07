@@ -32,6 +32,13 @@ _last_state = {"last_run_date": "", "last_result": {}}
 _last_seen_date = ""
 _task_cleanup = None
 _task_source = None
+_space_recalc = None
+
+
+def set_space_recalc(callback) -> None:
+    """注入空间用量兜底回调；清理关闭时仍可每天单独执行该阶段。"""
+    global _space_recalc
+    _space_recalc = callback if callable(callback) else None
 
 
 def set_task_cleanup(callback) -> None:
@@ -200,11 +207,13 @@ def _busy_result(reason: str) -> dict:
             "message": "已有清理正在执行，请稍后再试", "stages": []}
 
 
-def run_once(reason: str = "manual", now: datetime | None = None) -> dict:
+def run_once(reason: str = "manual", now: datetime | None = None,
+             only_stages: set | None = None) -> dict:
     """执行一次维护；执行锁保证忙时明确拒绝，不排队重复清理。
 
     now 仅供守护线程传入当前轮询时间，确保执行记录日期与触发日期一致；
     手动执行不传时使用真实当前时间。
+    only_stages 用于清理关闭时只跑空间用量兜底等独立阶段。
     """
     global _active
     if not _run_lock.acquire(blocking=False):
@@ -216,7 +225,7 @@ def run_once(reason: str = "manual", now: datetime | None = None) -> dict:
         "started_at": started.isoformat(timespec="seconds"), "finished_at": "",
         "trash_keep_days": settings()["trash_keep_days"],
         "tasks_removed": 0, "task_files_removed": 0,
-        "backups_removed": 0, "stage_files_removed": 0,
+        "backups_removed": 0, "stage_files_removed": 0, "space_recalc": 0,
         "stages": [], "errors": [],
     }
     try:
@@ -226,6 +235,10 @@ def run_once(reason: str = "manual", now: datetime | None = None) -> dict:
             ("backups", lambda: backup_svc.cleanup_backup_recycle(result["trash_keep_days"])),
             ("staging", backup_svc.stage_cleanup),
         )
+        if _space_recalc is not None:
+            stages += (("space_usage", _space_recalc),)
+        if only_stages:
+            stages = tuple(s for s in stages if s[0] in only_stages)
         for name, func in stages:
             stage = {"stage": name, "ok": True}
             try:
@@ -251,7 +264,11 @@ def run_once(reason: str = "manual", now: datetime | None = None) -> dict:
                     stage["files"] = int(files)
                 else:
                     count = int(value)
-                    result["backups_removed" if name == "backups" else "stage_files_removed"] = count
+                    key = {"backups": "backups_removed",
+                           "staging": "stage_files_removed",
+                           "space_usage": "space_recalc"}.get(name)
+                    if key:
+                        result[key] = count
                     stage["removed"] = count
             except Exception as exc:
                 stage["ok"] = False
@@ -278,14 +295,17 @@ def _tick(now: datetime, on_start: bool = False) -> dict | None:
             return None
         _last_seen_date = max(_last_seen_date, today)
     s = settings()
-    if not s["cleanup_enabled"]:
-        return None
     last_date = _load_state().get("last_run_date") or ""
     if last_date and last_date >= today:
         return None
     if not on_start and now.strftime("%H:%M") < s["cleanup_time"]:
         return None
-    return run_once("startup" if on_start else "scheduled", now=now)
+    if s["cleanup_enabled"]:
+        return run_once("startup" if on_start else "scheduled", now=now)
+    if _space_recalc is not None:
+        # 清理默认关闭，但空间用量兜底仍需每天跑一次（只跑该阶段）
+        return run_once("space_recalc", now=now, only_stages={"space_usage"})
+    return None
 
 
 def _loop() -> None:

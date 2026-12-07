@@ -31,7 +31,7 @@ from datetime import datetime, timedelta
 from ..core.config import CONFIG_DIR, load_config, save_config
 
 APP_NAME = "光影工坊"
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 RELEASE_DATE = "2026-12-07"
 REPO_URL = "https://github.com/Mekbo/LightFrame.git"
 REPO_WEB = "https://github.com/Mekbo/LightFrame"
@@ -52,10 +52,21 @@ _NET_BACKOFF = 0.6       # 重试间隔基数（秒），逐次递增
 _lock = threading.Lock()
 _LAST_SSL_MODE = "default"   # 最近一次成功的证书策略，供状态接口展示诊断
 # 构建标记：一旦错误信息里出现它，即证明本版本代码已被加载（用于排查"替换后未重启"）
-BUILD_TAG = "v1.2.1-owner-migration-20261207"
+BUILD_TAG = "v1.2.2-space-usage-20261207"
 
 # 本地功能更新日志（随版本发布维护；远端 Release 说明另行展示）
 CHANGELOG = [
+    {
+        "version": "1.2.2",
+        "date": "2026-12-07",
+        "title": "此次进行体验升级：空间用量实时统计",
+        "items": [
+            "空间用量实时感知：直接把文件拷贝进我的空间目录也会计入用量，刷新页面按当前目录重新核算，不再只认应用内上传",
+            "计算开销优化：新增目录指纹快检，目录未变化时不逐文件扫描；连续刷新 3 秒内复用检查结果，全量核算只在目录确实变化时执行一次",
+            "后台自动兜底：每日低峰核算空间用量，同名文件改写等少数场景也能在下一轮对齐；备份恢复后按新机目录重算，不沿用旧设备快照",
+            "并发保护：用量核算移到锁外执行，核算期间上传的新增文件不会被旧结果覆盖",
+        ],
+    },
     {
         "version": "1.2.1",
         "date": "2026-12-07",
