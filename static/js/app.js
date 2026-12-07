@@ -3732,7 +3732,14 @@ async function _bkpRun(job){
     loadBackupFiles();
   }else{
     const r=job.result||{};
-    document.getElementById('backupResult').textContent='恢复成功：写入 '+r.written+' 个文件，回滚点 '+r.rollback+'；请点击「🔁 重启系统」使恢复内容生效';
+    let msg='恢复成功：写入 '+r.written+' 个文件，回滚点 '+r.rollback;
+    if(Number(r.owner_mapped||0)) msg+='；已迁移 '+r.owner_mapped+' 个账号归属';
+    if((r.accounts_created||[]).length) msg+='；已补建账号：'+(r.accounts_created||[]).join('、');
+    const tp=r.temp_passwords||{};
+    const tpkeys=Object.keys(tp);
+    if(tpkeys.length) msg+='；临时密码（请尽快修改）：'+tpkeys.map(k=>k+'='+tp[k]).join('，');
+    msg+='；请点击「🔁 重启系统」使恢复内容生效';
+    document.getElementById('backupResult').textContent=msg;
     _bkpNotify('备份恢复已完成','请点击「重启系统」使恢复内容生效。');
   }
 }
@@ -3902,6 +3909,15 @@ function _bkpRenderPlan(p){
     rows.push('<div style="font-weight:700;margin-bottom:4px">备份内容：</div>');
     rows.push('<div class="hint" style="margin:0 0 10px;line-height:1.7">'+g.map(x=>esc2(x.name)+' · '+(x.files||0)+' 文件 · '+_bkpHuman(x.bytes)).join('<br>')+'</div>');
   }
+  const op=p.owner_plan||{};
+  const oe=op.entries||[];
+  if(oe.length){
+    rows.push('<div style="font-weight:700;margin-bottom:4px;color:#c47f00">账号归属迁移（按用户名匹配当前账号，旧数据不会被当作身份凭据）：</div>');
+    rows.push('<div class="hint" style="margin:0 0 10px;line-height:1.7">'+oe.map(x=>esc2(String(x.username||'旧账号'))+'：'+esc2(String(x.old_id||''))+' → '+esc2(String(x.new_id||''))).join('<br>')+'</div>');
+  }
+  if((op.missing_accounts||[]).length){
+    rows.push('<div class="hint" style="margin:0 0 10px;color:#c47f00">将补建备份中的账号：'+(op.missing_accounts||[]).map(x=>esc2(String(x))).join('、')+'</div>');
+  }
   if(p.unsafe_count){
     rows.push('<div style="color:#c0392b;font-weight:700;margin-bottom:6px">⚠ 有 '+p.unsafe_count+' 个越界条目将被跳过</div>');
   }
@@ -3927,11 +3943,18 @@ async function confirmBkpRestore(){
 }
 async function importSecretsFile(input){
   const f=input.files&&input.files[0]; if(!f) return; input.value='';
-  if(!confirm('导入模型密钥文件？将覆盖现有 config/secrets.json（会自动备份旧文件），重启后生效。')) return;
+  if(!confirm('导入模型密钥文件？将覆盖现有 config/secrets.json（会自动备份旧文件）；\n若文件内含模型定义，会一并迁移到当前账号，重启后生效。')) return;
   try{
     const fd=new FormData(); fd.append('file',f,f.name);
     const j=await (await fetch('/api/backup/secrets',{method:'POST',body:fd})).json();
-    toast(j.ok?'密钥已导入，请重启服务':(j.error||'导入失败'),j.ok?'ok':'error');
+    if(j.ok){
+      let msg=j.message||'密钥已导入，请重启服务';
+      if(Number(j.models_imported||0)) msg+='（模型 '+j.models_imported+' 个）';
+      toast(msg,'ok');
+      for(const w of (j.warnings||[])) toast(String(w),'info');
+    }else{
+      toast(j.error||'导入失败','error');
+    }
   }catch(e){ toast('导入失败：'+e,'error'); }
 }
 

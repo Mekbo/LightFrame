@@ -3214,10 +3214,17 @@ def export_secrets(request: Request):
     if not got:
         return {"ok": False, "error": "没有找到 config/secrets.json"}
     data, digest = got
-    auth.audit(user, "backup.export_secrets", "")
-    return Response(content=data, media_type="application/json", headers={
+    # 附带模型定义（不含密钥值）与身份提示，让全新安装导入后模型与密钥一起出现；
+    # 校验头仍指向原始 secrets.json 的 SHA，便于与旧版导出核对。
+    models = list((load_config().get("ai") or {}).get("models") or [])
+    enriched = backup_svc.augment_secrets(data, models, backup_svc.owner_hints())
+    payload = enriched if enriched is not None else data
+    auth.audit(user, "backup.export_secrets", "models=%d" % len(models))
+    return Response(content=payload, media_type="application/json", headers={
         "Content-Disposition": 'attachment; filename="LightFrame_Secrets.json"',
-        "X-Secrets-Sha256": digest})
+        "X-Secrets-Sha256": backup_svc._sha(payload),
+        "X-Secrets-Source-Sha256": digest,
+        "X-Models-Count": str(len(models))})
 
 
 @app.post("/api/backup/secrets")
@@ -3226,10 +3233,36 @@ async def import_secrets(request: Request, file: UploadFile = File(...)):
     if user.get("role") != "admin":
         return fail("FORBIDDEN", "仅管理员可导入密钥")
     raw = await file.read()
-    if not backup_svc.write_secrets(raw):
+    prepared = backup_svc.prepare_secrets_import(raw, user)
+    if not prepared:
         return {"ok": False, "error": "密钥文件格式不正确（须为 JSON 对象）"}
-    auth.audit(user, "backup.import_secrets", "")
-    return {"ok": True, "message": "密钥已导入，重启服务后生效"}
+    if not backup_svc.write_secrets(prepared["secrets"]):
+        return {"ok": False, "error": "密钥文件写入失败"}
+    models_imported = 0
+    if prepared.get("models"):
+        # 模型定义与密钥一起迁移：按 id 合并，不丢本机新增的模型。
+        current = list((load_config().get("ai") or {}).get("models") or [])
+        by_id = {str(m.get("id") or ""): m for m in current if isinstance(m, dict)}
+        for m in prepared["models"]:
+            if not isinstance(m, dict) or not m.get("id"):
+                continue
+            mid = str(m["id"])
+            if mid in by_id:
+                by_id[mid] = m
+            else:
+                current.append(m)
+                by_id[mid] = m
+            models_imported += 1
+        save_config("", {"ai": {"models": current}})
+    auth.audit(user, "backup.import_secrets",
+               "models=%d,owner_mapped=%d" % (models_imported,
+                                              prepared.get("owner_mapped") or 0))
+    return {"ok": True,
+            "message": "密钥已导入%s，重启服务后生效" %
+                       ("，模型定义已同步" if models_imported else ""),
+            "models_imported": models_imported,
+            "owner_mapped": prepared.get("owner_mapped") or 0,
+            "warnings": prepared.get("warnings") or []}
 
 
 @app.post("/api/backup/plan")
@@ -3273,6 +3306,11 @@ async def restore_backup(request: Request, file: Optional[UploadFile] = File(Non
             return {"ok": False, "error": "缺少备份文件或预检令牌"}
     except Exception as e:
         return {"ok": False, "error": "读取备份文件失败：%s" % e}
+    # 身份映射只读构造：旧 owner 只作为待迁移键，目标一律取当前账号表。
+    try:
+        owner_plan = backup_svc.build_owner_map(raw, user) or {}
+    except Exception:
+        owner_plan = {}
     op = uuid.uuid4().hex
     uid = str(user.get("id") or "")
     who = dict(user)
@@ -3280,10 +3318,24 @@ async def restore_backup(request: Request, file: Optional[UploadFile] = File(Non
 
     def _run():
         try:
-            result = backup_svc.apply(raw, op)
+            result = backup_svc.apply(raw, op, owner_plan.get("owner_map") or {},
+                                      owner_plan.get("name_map") or {})
             if not result:
                 backup_svc.fail(op, "备份包校验失败：文件损坏或格式不匹配，未改动任何数据")
                 return
+            # 账号只在数据确认写入成功后补建，避免失败时留下"半个账号"。
+            created = backup_svc.create_missing_accounts(owner_plan)
+            result["accounts_created"] = created
+            result["temp_passwords"] = {
+                str((x.get("account") or {}).get("username") or ""):
+                str(x.get("temp_password") or "")
+                for x in (owner_plan.get("missing") or []) if x.get("temp_password")
+            }
+            result["warnings"] = list(owner_plan.get("warnings") or [])
+            if result.get("collisions"):
+                result["warnings"].append(
+                    "有 %d 个备份条目与目标账号下已有文件重名，已跳过迁移（保留目标文件）"
+                    % len(result["collisions"]))
             backup_svc.finish(op, result)
             auth.audit(who, "backup.restore", "op=%s,written=%d" % (op, result.get("written") or 0))
         except Exception as e:

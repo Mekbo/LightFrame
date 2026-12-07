@@ -31,8 +31,8 @@ from datetime import datetime, timedelta
 from ..core.config import CONFIG_DIR, load_config, save_config
 
 APP_NAME = "光影工坊"
-APP_VERSION = "1.2.0"
-RELEASE_DATE = "2026-12-04"
+APP_VERSION = "1.2.1"
+RELEASE_DATE = "2026-12-07"
 REPO_URL = "https://github.com/Mekbo/LightFrame.git"
 REPO_WEB = "https://github.com/Mekbo/LightFrame"
 REPO_API = "https://api.github.com/repos/Mekbo/LightFrame/releases/latest"
@@ -52,10 +52,21 @@ _NET_BACKOFF = 0.6       # 重试间隔基数（秒），逐次递增
 _lock = threading.Lock()
 _LAST_SSL_MODE = "default"   # 最近一次成功的证书策略，供状态接口展示诊断
 # 构建标记：一旦错误信息里出现它，即证明本版本代码已被加载（用于排查"替换后未重启"）
-BUILD_TAG = "v1.2.0-update-ux-20261204"
+BUILD_TAG = "v1.2.1-owner-migration-20261207"
 
 # 本地功能更新日志（随版本发布维护；远端 Release 说明另行展示）
 CHANGELOG = [
+    {
+        "version": "1.2.1",
+        "date": "2026-12-07",
+        "title": "此次功能更新：跨机备份恢复与密钥导入迁移",
+        "items": [
+            "跨机恢复身份迁移：备份记录账号身份提示，恢复时按用户名把任务、模板、AI 模型、个人空间与工程快照的旧归属迁移到当前账号；同名账号沿用当前 ID 与密码，目标缺失的账号在恢复成功后自动补建",
+            "模型密钥导入增强：导出的密钥文件附带模型定义与身份提示，导入时按当前账号重建个人密钥分区并同步模型，共享密钥池保持不变；旧格式密钥文件按单桶规则兼容",
+            "备份范围补齐：完整备份新增通知历史与失败重试快照，恢复时同步迁移其账号归属",
+            "同机恢复保持字节级还原，目标已有同名数据不覆盖；恢复预检新增账号映射清单与补建提示，避免导入成功却不可见",
+        ],
+    },
     {
         "version": "1.2.0",
         "date": "2026-12-04",
